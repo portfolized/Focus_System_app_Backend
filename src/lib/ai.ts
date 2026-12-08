@@ -1,4 +1,12 @@
-import Anthropic from "@anthropic-ai/sdk";
+// Named imports: Vercel compiles in a different module mode where the SDK's default export doesn't type-check.
+import {
+  Anthropic,
+  APIConnectionTimeoutError,
+  APIError,
+  AuthenticationError,
+  PermissionDeniedError,
+  RateLimitError,
+} from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod/v4";
 import { config } from "../config.js";
@@ -39,13 +47,13 @@ async function ask<T extends z.ZodType>(schema: T, prompt: string): Promise<z.in
     return response.parsed_output;
   } catch (err) {
     if (err instanceof ApiError) throw err;
-    if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
+    if (err instanceof AuthenticationError || err instanceof PermissionDeniedError) {
       console.error("[ai] key rejected:", err.message);
       throw new ApiError(503, "AI suggestions are not available: the server's API key was rejected");
     }
-    if (err instanceof Anthropic.RateLimitError) throw new ApiError(429, "The assistant is busy, try again in a minute");
-    if (err instanceof Anthropic.APIConnectionTimeoutError) throw new ApiError(504, "The assistant took too long, try again");
-    if (err instanceof Anthropic.APIError) {
+    if (err instanceof RateLimitError) throw new ApiError(429, "The assistant is busy, try again in a minute");
+    if (err instanceof APIConnectionTimeoutError) throw new ApiError(504, "The assistant took too long, try again");
+    if (err instanceof APIError) {
       console.error("[ai] API error", err.status, err.message);
       throw new ApiError(502, "The assistant is unavailable right now, try again");
     }
