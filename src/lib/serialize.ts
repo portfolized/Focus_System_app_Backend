@@ -63,6 +63,7 @@ export function toUserDTO(u: User): UserDTO {
       customBreaks: toBreakIdeas(u.customBreaks),
       guard: normalizeGuard(u.guardConfig),
       rewards: normalizeRewards(u.rewards),
+      currency: u.currency,
     },
   };
 }

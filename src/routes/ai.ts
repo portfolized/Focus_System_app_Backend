@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import { config } from "../config.js";
-import { aiEnabled, breakDownTask, coachLine, planDay, suggestTasks, type PlanCandidate } from "../lib/ai.js";
+import { aiEnabled, breakDownTask, chat, coachLine, planDay, suggestTasks, type PlanCandidate } from "../lib/ai.js";
+import { financeFacts, financeSummary } from "../lib/finance.js";
 import { currentUser, requireAuth } from "../lib/auth.js";
 import { prisma } from "../lib/db.js";
 import { ApiError, requestToday } from "../lib/http.js";
@@ -16,6 +17,10 @@ import { shiftDate, streakCount } from "../shared/logic.js";
  *   POST /api/ai/breakdown       { title, notes?, existing?: string[] } → { steps: string[] }
  *   POST /api/ai/plan-day        { note? } → { picks: [{ taskId, why }], newTasks: [{ title, why }] }
  *   GET  /api/ai/coach?period=day|week → { line }
+ *   POST /api/ai/chat            { messages: [{ role, content }] } → { reply, actions: [...] }
+ *        actions (proposals the user taps to run through the normal endpoints):
+ *          { type: "add_task", title } | { type: "start_focus", title, taskId: string | null }
+ *          { type: "add_expense" | "add_income", title, amount (cents), category }
  */
 export const aiRouter = Router();
 aiRouter.use(requireAuth);
@@ -29,7 +34,7 @@ const hits = new Map<string, number[]>();
 function rateLimit(userId: string) {
   const now = Date.now();
   const recent = (hits.get(userId) ?? []).filter((t) => now - t < 3_600_000);
-  if (recent.length >= config.ai.hourlyLimit) throw new ApiError(429, "That's a lot of suggestions for one hour, try again later");
+  if (recent.length >= config.ai.hourlyLimit) throw new ApiError(429, "You've used the assistant a lot this hour, try again later");
   recent.push(now);
   hits.set(userId, recent);
 }
@@ -157,4 +162,63 @@ aiRouter.get("/coach", async (req, res) => {
     if (best) facts.push(`Best focus day: ${best[0]} (${best[1].minutes} min)`);
   }
   res.json({ line: await coachLine({ period, facts, name: user.name.trim().split(/\s+/)[0] ?? "" }) });
+});
+
+const chatSchema = z.object({
+  messages: z
+    .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(4000) }))
+    .min(1)
+    .max(30)
+    .refine((m) => m[m.length - 1].role === "user", "the last message must be from the user"),
+});
+
+aiRouter.post("/chat", async (req, res) => {
+  const user = currentUser(req);
+  const body = chatSchema.parse(req.body ?? {});
+  rateLimit(user.id);
+  const today = requestToday(req, user.timezone);
+  const weekAgo = shiftDate(today, -6);
+  const [tasks, goals, logs, streak, money] = await Promise.all([
+    prisma.task.findMany({
+      where: { userId: user.id, completed: false, OR: [{ dueDate: null }, { dueDate: { lte: shiftDate(today, 7) } }] },
+      include: { goal: { select: { title: true } } },
+      orderBy: [{ isPriority: "desc" }, { dueDate: "asc" }, { createdAt: "asc" }],
+      take: 40,
+    }),
+    prisma.goal.findMany({ where: { userId: user.id }, select: { title: true }, take: 12 }),
+    prisma.pomoLog.findMany({ where: { userId: user.id, date: { gte: weekAgo } }, select: { date: true, sessions: true, minutes: true } }),
+    prisma.streakDay.findMany({ where: { userId: user.id }, select: { date: true } }),
+    financeSummary(user.id, user.currency, today.slice(0, 7), today),
+  ]);
+  const doneToday = await prisma.task.count({
+    where: { userId: user.id, completed: true, dueDate: today },
+  });
+  const refs = new Map<string, string>();
+  const taskLines = tasks.map((t, i) => {
+    const ref = `t${i + 1}`;
+    refs.set(ref, t.id);
+    const when = t.dueDate === null ? "someday" : t.dueDate < today ? `overdue since ${t.dueDate}` : t.dueDate === today ? "today" : t.dueDate;
+    const extra = [when, t.startTime ? `at ${t.startTime}` : "", t.isPriority ? "priority" : "", t.goal ? `goal: ${t.goal.title}` : ""]
+      .filter(Boolean)
+      .join(", ");
+    return `${ref}: ${t.title.slice(0, 120)} (${extra})`;
+  });
+  const sum = (rows: typeof logs) => rows.reduce((a, l) => ({ s: a.s + l.sessions, m: a.m + l.minutes }), { s: 0, m: 0 });
+  const todayFocus = sum(logs.filter((l) => l.date === today));
+  const weekFocus = sum(logs);
+  const context = [
+    `Today is ${today}. User's first name: ${user.name.trim().split(/\s+/)[0] ?? ""}.`,
+    `Focus today: ${todayFocus.s} sessions (${todayFocus.m} min). Last 7 days: ${weekFocus.s} sessions (${weekFocus.m} min). Streak: ${streakCount(streak.map((d) => d.date), today)} days. Tasks done today: ${doneToday}.`,
+    goals.length ? `Goals: ${goals.map((g) => g.title.slice(0, 80)).join("; ")}.` : "No goals yet.",
+    taskLines.length ? `Open tasks (today, overdue, next 7 days, someday):\n${taskLines.join("\n")}` : "No open tasks.",
+    `Money:\n${financeFacts(money)}`,
+  ].join("\n\n");
+
+  const out = await chat({ messages: body.messages, context, currency: user.currency });
+  res.json({
+    reply: out.reply,
+    actions: out.actions.map((a) =>
+      a.type === "start_focus" ? { type: a.type, title: a.title, taskId: (a.taskRef && refs.get(a.taskRef)) || null } : a,
+    ),
+  });
 });

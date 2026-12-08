@@ -13,6 +13,7 @@ import { goalsRouter } from "./routes/goals.js";
 import { importRouter } from "./routes/import.js";
 import { integrationsRouter } from "./routes/integrations.js";
 import { rewardsRouter } from "./routes/rewards.js";
+import { financeRouter } from "./routes/finance.js";
 import { tasksRouter } from "./routes/tasks.js";
 import { wellbeingRouter } from "./routes/wellbeing.js";
 
@@ -88,6 +89,7 @@ export function configureApp(app: Express) {
   app.use("/api/integrations", integrationsRouter);
   app.use("/api/ai", aiRouter);
   app.use("/api/rewards", rewardsRouter);
+  app.use("/api/finance", financeRouter);
 
   app.use((_req, _res, next) => next(notFound("No such endpoint")));
   app.use(errorHandler);

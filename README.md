@@ -83,6 +83,19 @@ sync → import → disconnect → revoked-token end to end.
   with the top 15 apps per day plus one "Other apps" row, so bootstrap stays small.
 - `GET/POST/PATCH/DELETE /api/integrations/google…` — see above.
 
+### Finance tracker
+
+All amounts are **integers in minor units** (cents) of the user's currency (`PATCH /api/settings { currency: "USD" }`).
+
+- `GET /api/finance?month=YYYY-MM` → `FinanceSummaryDTO`: accounts with balances, budgets, the month's transactions and
+  the numbers (net worth, income, spending, savings rate, daily average, projected spend, by-category with last month
+  and budget, 12-month trend, daily totals, top expenses). Computed on the server so web and app agree.
+- `POST/PATCH/DELETE /api/finance/accounts[/:id]` — `{ name, type: cash|bank|card|savings|investment|loan, openingBalance }`.
+- `POST/PATCH/DELETE /api/finance/transactions[/:id]` — `{ kind: income|expense|transfer, amount > 0, category, note,
+  date, accountId?, toAccountId? }` (a transfer needs both accounts).
+- `GET /api/finance/transactions?month&q&kind&category&accountId&limit` — search; `GET /api/finance/export` — CSV.
+- `PUT /api/finance/budgets { category, monthlyLimit }`, `DELETE /api/finance/budgets/:id`.
+
 ### AI suggestions (Claude)
 
 Optional. Set `ANTHROPIC_API_KEY` (in `.env` locally, in the Vercel project for production) to turn on:
@@ -91,9 +104,14 @@ Optional. Set `ANTHROPIC_API_KEY` (in `.env` locally, in the Vercel project for 
 - `POST /api/ai/suggest-tasks { goalId?, hint? }` → `{ suggestions: [{ title, sessions, eisenhower }] }`: next tasks for a
   goal (or for today), based on its open / finished tasks. Nothing is saved; the client adds the ones the user picks.
 - `POST /api/ai/breakdown { title, notes?, existing? }` → `{ steps }`: splits a task into subtasks.
+- `POST /api/ai/plan-day { note? }` → `{ picks: [{ taskId, why }], newTasks }`: a morning plan.
+- `GET /api/ai/coach?period=day|week` → `{ line }`: one encouraging line from the user's own numbers.
+- `POST /api/ai/chat { messages: [{ role, content }] }` → `{ reply, actions }`: the "Ask AI" assistant. It sees a
+  snapshot of the user's tasks, goals, focus stats and money, and may propose actions the user taps to run:
+  `add_task`, `start_focus` (with `taskId`), `add_expense` / `add_income` (amount in cents, category).
 
 It uses the small, fast **Claude Haiku 5.5** (`claude-haiku-5-5`) at low effort; override with `ANTHROPIC_MODEL`.
-Each user gets `AI_HOURLY_LIMIT` (default 30) requests per hour per server instance.
+Each user gets `AI_HOURLY_LIMIT` (default 60) requests per hour per server instance.
 
 ## Production (Vercel)
 

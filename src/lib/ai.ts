@@ -11,6 +11,7 @@ import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod/v4";
 import { config } from "../config.js";
 import { ApiError } from "./http.js";
+import { EXPENSE_CATEGORIES, INCOME_CATEGORIES } from "../shared/types.js";
 
 /**
  * Claude-powered helpers (task suggestions, breaking a task into steps).
@@ -33,13 +34,17 @@ small enough to finish in one to four focus sessions. Never repeat items the use
 no emoji, no numbering, no markdown. Match the language the user writes in.`;
 
 /** Runs one structured request and returns the parsed object. */
-async function ask<T extends z.ZodType>(schema: T, prompt: string): Promise<z.infer<T>> {
+async function ask<T extends z.ZodType>(
+  schema: T,
+  input: string | ChatTurn[],
+  system: string = SYSTEM,
+): Promise<z.infer<T>> {
   try {
     const response = await anthropic().messages.parse({
       model: config.ai.model,
       max_tokens: 4000,
-      system: SYSTEM,
-      messages: [{ role: "user", content: prompt }],
+      system,
+      messages: typeof input === "string" ? [{ role: "user", content: input }] : input,
       output_config: { effort: "low", format: zodOutputFormat(schema) },
     });
     if (response.stop_reason === "refusal") throw new ApiError(422, "The assistant could not help with that one");
@@ -175,4 +180,64 @@ export async function coachLine(input: { period: "day" | "week"; facts: string[]
   ].join("\n\n");
   const out = await ask(CoachSchema, prompt);
   return clean(out.line, 240);
+}
+
+// ---------------------------------------------------------------- assistant chat
+
+export type ChatTurn = { role: "user" | "assistant"; content: string };
+
+const ChatSchema = z.object({
+  reply: z.string(),
+  actions: z.array(
+    z.object({
+      type: z.enum(["add_task", "start_focus", "add_expense", "add_income"]),
+      /** Task title, or what the money was for. */
+      title: z.string(),
+      /** For start_focus on an existing task: its ref (t1, t2...). Empty otherwise. */
+      ref: z.string(),
+      /** Money amount in major units (12.50), 0 for task actions. */
+      amount: z.number(),
+      /** Money category, empty for task actions. */
+      category: z.string(),
+    }),
+  ),
+});
+
+export type ChatAction =
+  | { type: "add_task"; title: string }
+  | { type: "start_focus"; title: string; taskRef: string | null }
+  | { type: "add_expense" | "add_income"; title: string; amount: number; category: string };
+
+const CHAT_SYSTEM = `You are the assistant inside Focus System, an app for focused work (25-minute focus sessions,
+tasks, goals) and personal money tracking. You talk with the user about what to do, help them plan, get unstuck,
+stay focused and understand their spending. A snapshot of their data is given below; use it, do not invent data.
+
+Style: warm, direct, brief. Usually 1 to 4 short sentences, or a short list when planning. Plain text, no markdown
+headings, no emoji. Recommend one clear next step when it helps. Match the user's language.
+
+Actions: when the user asks you to add something, or a concrete step would clearly help, propose it as an action
+(the user taps to confirm, nothing happens on its own):
+- add_task: a new task ("title" starts with a verb).
+- start_focus: start a focus session; set "ref" to an existing task's ref when it is about one of their tasks.
+- add_expense / add_income: record money the user told you about; "amount" in normal units (12.5), "category"
+  from: EXPENSE {expense} / INCOME {income}.
+Propose at most 4 actions and only ones the user would want. Usually none. Unused fields: "" or 0.`;
+
+export async function chat(input: { messages: ChatTurn[]; context: string; currency: string }) {
+  const system =
+    CHAT_SYSTEM.replace("{expense}", EXPENSE_CATEGORIES.join(", ")).replace("{income}", INCOME_CATEGORIES.join(", ")) +
+    `\n\nThe user's currency: ${input.currency}.\n\n<snapshot>\n${input.context}\n</snapshot>`;
+  const out = await ask(ChatSchema, input.messages, system);
+  const actions: ChatAction[] = [];
+  for (const a of out.actions.slice(0, 4)) {
+    const title = clean(a.title, 200);
+    if (a.type === "add_task") {
+      if (title) actions.push({ type: "add_task", title });
+    } else if (a.type === "start_focus") {
+      actions.push({ type: "start_focus", title, taskRef: /^t\d+$/.test(a.ref) ? a.ref : null });
+    } else if (Number.isFinite(a.amount) && a.amount > 0 && a.amount < 1e11) {
+      actions.push({ type: a.type, title, amount: Math.round(a.amount * 100), category: clean(a.category, 40) || "Other" });
+    }
+  }
+  return { reply: out.reply.trim().slice(0, 4000), actions };
 }

@@ -46,7 +46,7 @@ export const config = {
     /** A small, fast model keeps suggestions quick and cheap. */
     model: (process.env.ANTHROPIC_MODEL ?? "").trim() || "claude-haiku-5-5",
     /** Requests per user per hour (best effort, per server instance). */
-    hourlyLimit: Number(process.env.AI_HOURLY_LIMIT ?? 30) || 30,
+    hourlyLimit: Number(process.env.AI_HOURLY_LIMIT ?? 60) || 60,
   },
   /** Browser origins allowed to call the API with cookies (the website). Comma separated. */
   corsOrigins: (process.env.CORS_ORIGINS ?? "http://localhost:3000")

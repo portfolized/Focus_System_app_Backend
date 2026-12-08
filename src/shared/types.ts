@@ -58,6 +58,8 @@ export interface UserSettings {
   customBreaks: BreakIdea[];
   guard: GuardConfig;
   rewards: RewardsState;
+  /** ISO 4217 code used by the finance tracker, e.g. "USD". */
+  currency: string;
 }
 
 // ---------------------------------------------------------------- personal rewards
@@ -300,4 +302,104 @@ export interface BootstrapDTO {
   events: XpEvent[];
   serverTime: number;
   today: string;
+}
+
+// ---------------------------------------------------------------- finance tracker
+// All amounts are integers in minor units (cents) of the user's currency.
+
+export const ACCOUNT_TYPES = ["cash", "bank", "card", "savings", "investment", "loan"] as const;
+export type AccountType = (typeof ACCOUNT_TYPES)[number];
+/** Accounts whose balance is money owed (shown as liabilities). */
+export const LIABILITY_TYPES: readonly AccountType[] = ["card", "loan"];
+
+export const TX_KINDS = ["income", "expense", "transfer"] as const;
+export type TxKind = (typeof TX_KINDS)[number];
+
+export const EXPENSE_CATEGORIES = [
+  "Food", "Groceries", "Transport", "Housing", "Bills", "Shopping", "Health",
+  "Entertainment", "Education", "Travel", "Subscriptions", "Gifts", "Other",
+] as const;
+export const INCOME_CATEGORIES = ["Salary", "Business", "Freelance", "Investments", "Gifts", "Refunds", "Other"] as const;
+
+export interface FinanceAccountDTO {
+  id: string;
+  name: string;
+  type: AccountType;
+  openingBalance: number;
+  /** Opening balance plus every transaction. Negative on a card/loan = owed. */
+  balance: number;
+  archived: boolean;
+  sortOrder: number;
+}
+
+export interface TransactionDTO {
+  id: string;
+  kind: TxKind;
+  amount: number;
+  category: string;
+  note: string;
+  date: string; // YYYY-MM-DD
+  accountId: string | null;
+  toAccountId: string | null;
+  createdAt: string;
+}
+
+export interface BudgetDTO {
+  id: string;
+  category: string;
+  monthlyLimit: number;
+}
+
+export interface FinanceCategoryStat {
+  category: string;
+  amount: number;
+  /** Same category last month. */
+  prevAmount: number;
+  count: number;
+  /** Monthly limit when a budget exists for it. */
+  budget: number | null;
+}
+
+export interface FinanceMonthStat {
+  month: string; // YYYY-MM
+  income: number;
+  expense: number;
+  net: number;
+}
+
+export interface FinanceSummaryDTO {
+  currency: string;
+  month: string; // YYYY-MM being viewed
+  accounts: FinanceAccountDTO[];
+  budgets: BudgetDTO[];
+  /** That month's transactions, newest first. */
+  transactions: TransactionDTO[];
+  totals: {
+    netWorth: number;
+    assets: number;
+    liabilities: number; // positive number owed
+    income: number;
+    expense: number;
+    net: number;
+    /** net / income, null without income. */
+    savingsRate: number | null;
+    /** expense / days elapsed in the month (whole month when it's over). */
+    dailyAvgExpense: number;
+    /** Expense pace extrapolated to the end of the month. */
+    projectedExpense: number;
+    prevIncome: number;
+    prevExpense: number;
+    budgetTotal: number;
+    budgetSpent: number;
+    txCount: number;
+    /** Average monthly expense over the trend months that had activity. */
+    avgMonthlyExpense: number;
+  };
+  byCategory: FinanceCategoryStat[]; // expenses, largest first
+  incomeByCategory: { category: string; amount: number }[];
+  /** Last 12 months ending with `month`, oldest first. */
+  trend: FinanceMonthStat[];
+  /** Every day of `month`. */
+  daily: { date: string; income: number; expense: number }[];
+  topExpenses: TransactionDTO[];
 }

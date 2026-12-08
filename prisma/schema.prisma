@@ -38,6 +38,7 @@ model User {
   guardConfig      Json    @default("{}")
   // Personal rewards bought with focus sessions: { items: [{ id, title, cost }], spent, history }. See RewardsState.
   rewards          Json    @default("{}")
+  currency         String  @default("USD")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -50,6 +51,9 @@ model User {
   googleAccount GoogleAccount?
   screenTime    ScreenTimeDay[]
   reelStats     ReelStatDay[]
+  finAccounts   FinanceAccount[]
+  transactions  Transaction[]
+  budgets       Budget[]
 }
 
 model Goal {
@@ -198,4 +202,56 @@ model ReelStatDay {
 
   @@unique([userId, date, platform])
   @@index([userId, date])
+}
+
+// Finance tracker. Amounts are integers in minor units (cents) of the user's currency.
+model FinanceAccount {
+  id             String   @id @default(cuid())
+  userId         String
+  name           String
+  type           String   // cash | bank | card | savings | investment | loan
+  openingBalance BigInt   @default(0)
+  archived       Boolean  @default(false)
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[] @relation("TxAccount")
+  transfersIn  Transaction[] @relation("TxToAccount")
+
+  @@index([userId])
+}
+
+model Transaction {
+  id          String   @id @default(cuid())
+  userId      String
+  kind        String   // income | expense | transfer
+  amount      BigInt   // always positive
+  category    String   @default("")
+  note        String   @default("")
+  date        String   // YYYY-MM-DD
+  accountId   String?
+  toAccountId String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  account   FinanceAccount? @relation("TxAccount", fields: [accountId], references: [id], onDelete: SetNull)
+  toAccount FinanceAccount? @relation("TxToAccount", fields: [toAccountId], references: [id], onDelete: SetNull)
+
+  @@index([userId, date])
+}
+
+model Budget {
+  id           String   @id @default(cuid())
+  userId       String
+  category     String
+  monthlyLimit BigInt
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, category])
 }

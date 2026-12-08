@@ -102,6 +102,7 @@ export const guardSchema = z.object({
 });
 
 export const settingsSchema = z.object({
+  currency: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, "must be a 3-letter currency code").optional(),
   guard: guardSchema.optional(),
   pomoWork: z.number().int().min(1).max(120).optional(),
   pomoShortBreak: z.number().int().min(1).max(60).optional(),
@@ -243,4 +244,57 @@ export const reelsReportSchema = z.object({
     .max(31)
     // A date listed twice would make the second "replace the day" wipe the first: keep the last copy.
     .transform((days) => [...new Map(days.map((d) => [d.date, d])).values()]),
+});
+
+// ---------------------------------------------------------------- finance
+/** Minor units (cents). ±10 trillion keeps well inside Number.MAX_SAFE_INTEGER. */
+const money = z.number().int("must be a whole number of cents").min(-1e13).max(1e13);
+const positiveMoney = money.refine((n) => n > 0, "must be more than 0");
+const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "must be YYYY-MM");
+export { month as monthSchema };
+
+export const accountCreateSchema = z.object({
+  name: z.string().trim().min(1, "is required").max(60),
+  type: z.enum(["cash", "bank", "card", "savings", "investment", "loan"]),
+  openingBalance: money.optional().default(0),
+});
+export const accountUpdateSchema = z.object({
+  name: z.string().trim().min(1, "is required").max(60).optional(),
+  type: z.enum(["cash", "bank", "card", "savings", "investment", "loan"]).optional(),
+  openingBalance: money.optional(),
+  archived: z.boolean().optional(),
+  sortOrder: z.number().int().min(0).max(10000).optional(),
+});
+
+const txFields = {
+  kind: z.enum(["income", "expense", "transfer"]),
+  amount: positiveMoney,
+  category: z.string().trim().max(40).optional().default(""),
+  note: z.string().trim().max(300).optional().default(""),
+  date,
+  accountId: z.string().min(1).max(40).nullable().optional().default(null),
+  toAccountId: z.string().min(1).max(40).nullable().optional().default(null),
+};
+export const txCreateSchema = z.object(txFields);
+export const txUpdateSchema = z.object({
+  kind: txFields.kind.optional(),
+  amount: positiveMoney.optional(),
+  category: z.string().trim().max(40).optional(),
+  note: z.string().trim().max(300).optional(),
+  date: date.optional(),
+  accountId: z.string().min(1).max(40).nullable().optional(),
+  toAccountId: z.string().min(1).max(40).nullable().optional(),
+});
+export const txQuerySchema = z.object({
+  month: month.optional(),
+  q: z.string().trim().max(100).optional(),
+  accountId: z.string().max(40).optional(),
+  kind: z.enum(["income", "expense", "transfer"]).optional(),
+  category: z.string().max(40).optional(),
+  limit: z.coerce.number().int().min(1).max(1000).optional().default(200),
+});
+
+export const budgetSchema = z.object({
+  category: z.string().trim().min(1, "is required").max(40),
+  monthlyLimit: positiveMoney,
 });
