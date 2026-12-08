@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { Router } from "express";
 import { prisma } from "../lib/db.js";
 import { currentUser, requireAuth } from "../lib/auth.js";
@@ -156,6 +157,25 @@ tasksRouter.patch("/:id", async (req, res) => {
     result.task.googleEventId = await syncTaskToGoogle(user, result.task, tz);
   }
   res.json({ task: toTaskDTO(result.task), events: result.events });
+});
+
+/** POST /api/tasks/bulk-delete { ids } — "Clear overdue" / "Clear done". Only the caller's own tasks are touched. */
+const bulkDeleteSchema = z.object({ ids: z.array(z.string().min(1).max(40)).min(1).max(200) });
+
+tasksRouter.post("/bulk-delete", async (req, res) => {
+  const user = currentUser(req);
+  const { ids } = bulkDeleteSchema.parse(req.body);
+  const owned = await prisma.task.findMany({ where: { userId: user.id, id: { in: ids } } });
+  for (const task of owned) await removeTaskFromGoogle(user.id, task);
+  const ownedIds = owned.map((t) => t.id);
+  await prisma.$transaction([
+    prisma.task.deleteMany({ where: { userId: user.id, id: { in: ownedIds } } }),
+    prisma.focusState.updateMany({
+      where: { userId: user.id, attachedTaskId: { in: ownedIds } },
+      data: { attachedTaskId: null, version: { increment: 1 } },
+    }),
+  ]);
+  res.json({ ok: true, deleted: ownedIds.length });
 });
 
 tasksRouter.delete("/:id", async (req, res) => {
