@@ -403,3 +403,47 @@ export interface FinanceSummaryDTO {
   daily: { date: string; income: number; expense: number }[];
   topExpenses: TransactionDTO[];
 }
+
+// ---------------------------------------------------------------- AI actions
+// What the assistant proposes. Nothing runs until the user taps it; the client then sends `requests`
+// in order through the normal endpoints. "{goalId}" in a later path/body is replaced with the id of
+// the goal the first request created (only create_goal uses it).
+
+export type AiActionType =
+  | "create_task"
+  | "update_task"
+  | "delete_task"
+  | "create_goal"
+  | "add_transaction"
+  | "set_budget"
+  | "start_focus"
+  | "start_break";
+
+export interface AiRequest {
+  method: "POST" | "PATCH" | "PUT" | "DELETE";
+  path: string; // e.g. "/api/tasks"
+  body?: Record<string, unknown>;
+}
+
+export interface AiAction {
+  id: string;
+  type: AiActionType;
+  /** Ready-to-show button text, e.g. "Add task: Draft intro · Tue 10 Dec". */
+  label: string;
+  requests: AiRequest[];
+  /** start_focus: the task to attach (the client switches to Focus after running it). */
+  taskId?: string | null;
+}
+
+export interface AiInsight {
+  area: "focus" | "tasks" | "money";
+  title: string;
+  detail: string;
+}
+
+/** A lasting fact the assistant saved about the user (visible and deletable in Settings). */
+export interface AiMemoryItem {
+  id: string;
+  text: string;
+  at: string; // YYYY-MM-DD it was saved
+}

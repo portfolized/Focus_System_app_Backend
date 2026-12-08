@@ -1,11 +1,11 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { z } from "zod";
 import { config } from "../config.js";
-import { aiEnabled, breakDownTask, chat, coachLine, planDay, suggestTasks, type PlanCandidate } from "../lib/ai.js";
-import { financeFacts, financeSummary } from "../lib/finance.js";
+import { aiEnabled, breakDownTask, coachLine, planDay, suggestTasks, type PlanCandidate } from "../lib/ai.js";
+import { brainDump, forgetMemory, getMemory, insights, planGoal, runChat, type UserCtx } from "../lib/assistant.js";
 import { currentUser, requireAuth } from "../lib/auth.js";
 import { prisma } from "../lib/db.js";
-import { ApiError, requestToday } from "../lib/http.js";
+import { ApiError, requestTimeZone, requestToday } from "../lib/http.js";
 import { assertGoalOwned } from "../lib/tasks.js";
 import { shiftDate, streakCount } from "../shared/logic.js";
 
@@ -17,10 +17,12 @@ import { shiftDate, streakCount } from "../shared/logic.js";
  *   POST /api/ai/breakdown       { title, notes?, existing?: string[] } → { steps: string[] }
  *   POST /api/ai/plan-day        { note? } → { picks: [{ taskId, why }], newTasks: [{ title, why }] }
  *   GET  /api/ai/coach?period=day|week → { line }
- *   POST /api/ai/chat            { messages: [{ role, content }] } → { reply, actions: [...] }
- *        actions (proposals the user taps to run through the normal endpoints):
- *          { type: "add_task", title } | { type: "start_focus", title, taskId: string | null }
- *          { type: "add_expense" | "add_income", title, amount (cents), category }
+ *   POST /api/ai/chat            { messages: [{ role, content }] } → { reply, actions: AiAction[], remembered: string[] }
+ *   POST /api/ai/quick-add       { text, schedule? } → { summary, actions }   (voice / typed brain dump → tasks + money)
+ *   GET  /api/ai/insights        → { insights: AiInsight[] }
+ *   POST /api/ai/plan-goal       { goalId, deadline?, perWeek?, note? } → { summary, actions }
+ *   GET  /api/ai/memory          → { memory: AiMemoryItem[] };  DELETE /api/ai/memory[/:id]
+ * AiActions are proposals: the client runs their `requests` through the normal endpoints when the user taps them.
  */
 export const aiRouter = Router();
 aiRouter.use(requireAuth);
@@ -164,6 +166,18 @@ aiRouter.get("/coach", async (req, res) => {
   res.json({ line: await coachLine({ period, facts, name: user.name.trim().split(/\s+/)[0] ?? "" }) });
 });
 
+function ctx(req: Request): UserCtx {
+  const user = currentUser(req);
+  return {
+    id: user.id,
+    name: user.name,
+    currency: user.currency,
+    timeZone: requestTimeZone(req, user.timezone),
+    today: requestToday(req, user.timezone),
+    pomoWork: user.pomoWork,
+  };
+}
+
 const chatSchema = z.object({
   messages: z
     .array(z.object({ role: z.enum(["user", "assistant"]), content: z.string().trim().min(1).max(4000) }))
@@ -173,52 +187,55 @@ const chatSchema = z.object({
 });
 
 aiRouter.post("/chat", async (req, res) => {
-  const user = currentUser(req);
-  const body = chatSchema.parse(req.body ?? {});
-  rateLimit(user.id);
-  const today = requestToday(req, user.timezone);
-  const weekAgo = shiftDate(today, -6);
-  const [tasks, goals, logs, streak, money] = await Promise.all([
-    prisma.task.findMany({
-      where: { userId: user.id, completed: false, OR: [{ dueDate: null }, { dueDate: { lte: shiftDate(today, 7) } }] },
-      include: { goal: { select: { title: true } } },
-      orderBy: [{ isPriority: "desc" }, { dueDate: "asc" }, { createdAt: "asc" }],
-      take: 40,
-    }),
-    prisma.goal.findMany({ where: { userId: user.id }, select: { title: true }, take: 12 }),
-    prisma.pomoLog.findMany({ where: { userId: user.id, date: { gte: weekAgo } }, select: { date: true, sessions: true, minutes: true } }),
-    prisma.streakDay.findMany({ where: { userId: user.id }, select: { date: true } }),
-    financeSummary(user.id, user.currency, today.slice(0, 7), today),
-  ]);
-  const doneToday = await prisma.task.count({
-    where: { userId: user.id, completed: true, dueDate: today },
-  });
-  const refs = new Map<string, string>();
-  const taskLines = tasks.map((t, i) => {
-    const ref = `t${i + 1}`;
-    refs.set(ref, t.id);
-    const when = t.dueDate === null ? "someday" : t.dueDate < today ? `overdue since ${t.dueDate}` : t.dueDate === today ? "today" : t.dueDate;
-    const extra = [when, t.startTime ? `at ${t.startTime}` : "", t.isPriority ? "priority" : "", t.goal ? `goal: ${t.goal.title}` : ""]
-      .filter(Boolean)
-      .join(", ");
-    return `${ref}: ${t.title.slice(0, 120)} (${extra})`;
-  });
-  const sum = (rows: typeof logs) => rows.reduce((a, l) => ({ s: a.s + l.sessions, m: a.m + l.minutes }), { s: 0, m: 0 });
-  const todayFocus = sum(logs.filter((l) => l.date === today));
-  const weekFocus = sum(logs);
-  const context = [
-    `Today is ${today}. User's first name: ${user.name.trim().split(/\s+/)[0] ?? ""}.`,
-    `Focus today: ${todayFocus.s} sessions (${todayFocus.m} min). Last 7 days: ${weekFocus.s} sessions (${weekFocus.m} min). Streak: ${streakCount(streak.map((d) => d.date), today)} days. Tasks done today: ${doneToday}.`,
-    goals.length ? `Goals: ${goals.map((g) => g.title.slice(0, 80)).join("; ")}.` : "No goals yet.",
-    taskLines.length ? `Open tasks (today, overdue, next 7 days, someday):\n${taskLines.join("\n")}` : "No open tasks.",
-    `Money:\n${financeFacts(money)}`,
-  ].join("\n\n");
+  const { messages } = chatSchema.parse(req.body ?? {});
+  rateLimit(currentUser(req).id);
+  // The API needs alternating turns starting with the user: merge repeats, drop a leading assistant turn.
+  const turns: { role: "user" | "assistant"; content: string }[] = [];
+  for (const m of messages) {
+    const last = turns[turns.length - 1];
+    if (last?.role === m.role) last.content += `\n\n${m.content}`;
+    else if (turns.length || m.role === "user") turns.push({ ...m });
+  }
+  res.json(await runChat(ctx(req), turns));
+});
 
-  const out = await chat({ messages: body.messages, context, currency: user.currency });
-  res.json({
-    reply: out.reply,
-    actions: out.actions.map((a) =>
-      a.type === "start_focus" ? { type: a.type, title: a.title, taskId: (a.taskRef && refs.get(a.taskRef)) || null } : a,
-    ),
-  });
+const quickAddSchema = z.object({
+  text: z.string().trim().min(1, "is required").max(20000),
+  schedule: z.boolean().optional().default(true),
+});
+
+aiRouter.post("/quick-add", async (req, res) => {
+  const body = quickAddSchema.parse(req.body ?? {});
+  rateLimit(currentUser(req).id);
+  res.json(await brainDump(ctx(req), body.text, body.schedule));
+});
+
+aiRouter.get("/insights", async (req, res) => {
+  rateLimit(currentUser(req).id);
+  res.json({ insights: await insights(ctx(req)) });
+});
+
+const planGoalSchema = z.object({
+  goalId: z.string().min(1),
+  deadline: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().default(null),
+  perWeek: z.number().int().min(1).max(60).optional().default(8),
+  note: z.string().max(500).optional().default(""),
+});
+
+aiRouter.post("/plan-goal", async (req, res) => {
+  const body = planGoalSchema.parse(req.body ?? {});
+  rateLimit(currentUser(req).id);
+  res.json(await planGoal(ctx(req), body.goalId, body.deadline, body.perWeek, body.note));
+});
+
+aiRouter.get("/memory", async (req, res) => {
+  res.json({ memory: await getMemory(currentUser(req).id) });
+});
+
+aiRouter.delete("/memory", async (req, res) => {
+  res.json({ memory: await forgetMemory(currentUser(req).id, null) });
+});
+
+aiRouter.delete("/memory/:id", async (req, res) => {
+  res.json({ memory: await forgetMemory(currentUser(req).id, req.params.id) });
 });

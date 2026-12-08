@@ -106,9 +106,16 @@ Optional. Set `ANTHROPIC_API_KEY` (in `.env` locally, in the Vercel project for 
 - `POST /api/ai/breakdown { title, notes?, existing? }` → `{ steps }`: splits a task into subtasks.
 - `POST /api/ai/plan-day { note? }` → `{ picks: [{ taskId, why }], newTasks }`: a morning plan.
 - `GET /api/ai/coach?period=day|week` → `{ line }`: one encouraging line from the user's own numbers.
-- `POST /api/ai/chat { messages: [{ role, content }] }` → `{ reply, actions }`: the "Ask AI" assistant. It sees a
-  snapshot of the user's tasks, goals, focus stats and money, and may propose actions the user taps to run:
-  `add_task`, `start_focus` (with `taskId`), `add_expense` / `add_income` (amount in cents, category).
+- `POST /api/ai/chat { messages: [{ role, content }] }` → `{ reply, actions, remembered }`: the "Ask AI" assistant, a small
+  tool-using agent (`src/lib/assistant.ts`). It reads tasks, goals, focus stats, the timer and money through tools, and
+  proposes **actions** (`AiAction`: create/update/delete task, create goal with tasks, log money, set budget, start
+  focus, start a break). Nothing is written until the user taps an action; the client then sends its `requests` through
+  the normal endpoints. It keeps a **memory** of lasting facts about the user (`User.aiMemory`) to personalise answers.
+- `POST /api/ai/quick-add { text, schedule? }` → `{ summary, actions }`: a spoken or typed brain dump becomes separate
+  tasks (with time slots around existing tasks when `schedule`) plus money entries.
+- `GET /api/ai/insights` → `{ insights }`: 3-5 observations from the user's numbers.
+- `POST /api/ai/plan-goal { goalId, deadline?, perWeek?, note? }` → `{ summary, actions }`: a goal broken into dated tasks.
+- `GET /api/ai/memory`, `DELETE /api/ai/memory[/:id]`: what the assistant remembers.
 
 It uses the small, fast **Claude Haiku 5.5** (`claude-haiku-5-5`) at low effort; override with `ANTHROPIC_MODEL`.
 Each user gets `AI_HOURLY_LIMIT` (default 60) requests per hour per server instance.

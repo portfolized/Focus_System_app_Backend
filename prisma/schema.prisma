@@ -39,6 +39,8 @@ model User {
   // Personal rewards bought with focus sessions: { items: [{ id, title, cost }], spent, history }. See RewardsState.
   rewards          Json    @default("{}")
   currency         String  @default("USD")
+  // What the AI assistant has learned about the user: [{ id, text, at }].
+  aiMemory         Json    @default("[]")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
