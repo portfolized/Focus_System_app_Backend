@@ -102,8 +102,8 @@ Vercel project `focus-system-api` with Root Directory `backend`. Every push to `
 packages the function). Environment variables (Production): `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET`, `CORS_ORIGINS`,
 `WEBSITE_URL`, for calendar sync `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and for AI suggestions `ANTHROPIC_API_KEY`.
 
-**Database migrations run on deploy**: the `vercel-build` script runs `prisma migrate deploy` (it needs `DIRECT_URL` in
-the Vercel environment). If it fails, the build fails and the previous deployment stays live. To apply by hand:
+**Database migrations are applied manually** before pushing a schema change (`GET /api/health?deep=1` returns 503 if the
+database is behind):
 
 ```bash
 npx prisma migrate dev --name <change>   # create the migration locally

@@ -15,8 +15,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "test:api": "node scripts/api-smoke-test.mjs",
-    "compile": "tsc -p tsconfig.json",
-    "vercel-build": "prisma generate && prisma migrate deploy && tsc --noEmit"
+    "compile": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",

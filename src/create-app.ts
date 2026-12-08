@@ -4,6 +4,7 @@ import express, { type Express } from "express";
 import helmetImport, { type HelmetOptions } from "helmet";
 import morgan from "morgan";
 import { config, configProblems } from "./config.js";
+import { prisma } from "./lib/db.js";
 import { errorHandler, notFound } from "./lib/http.js";
 import { aiRouter } from "./routes/ai.js";
 import { authRouter } from "./routes/auth.js";
@@ -60,7 +61,18 @@ export function configureApp(app: Express) {
   app.get("/", (_req, res) => {
     res.json({ name: "Focus System API", docs: "See README.md", health: "/api/health" });
   });
-  app.get("/api/health", (_req, res) => {
+  app.get("/api/health", async (req, res) => {
+    // ?deep=1 also checks the database has the current schema (columns added by the latest migration).
+    if (req.query.deep) {
+      try {
+        await prisma.user.findFirst({ select: { id: true, guardConfig: true } });
+        await prisma.screenTimeDay.findFirst({ select: { id: true } });
+      } catch (err) {
+        console.error("[health] schema check failed:", err);
+        res.status(503).json({ ok: false, error: "Database schema is out of date (run npm run db:deploy)" });
+        return;
+      }
+    }
     res.json({ ok: true, app: "focus-system", time: Date.now() });
   });
 
