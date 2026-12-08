@@ -15,6 +15,7 @@
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "test:api": "node scripts/api-smoke-test.mjs",
+    "test:finance": "node scripts/finance-plan-test.mjs",
     "compile": "tsc -p tsconfig.json"
   },
   "dependencies": {

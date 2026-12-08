@@ -298,3 +298,68 @@ export const budgetSchema = z.object({
   category: z.string().trim().min(1, "is required").max(40),
   monthlyLimit: positiveMoney,
 });
+
+// ---------------------------------------------------------------- savings goals & investments
+const amountOrMore = money.refine((n) => n >= 0, "can't be negative");
+const savingsIcon = z.enum(["piggy", "shield", "home", "car", "plane", "laptop", "school", "gift", "heart", "star"]);
+const investmentType = z.enum(["stocks", "funds", "crypto", "gold", "deposit", "property", "retirement", "bonds", "other"]);
+
+export const savingsCreateSchema = z.object({
+  name: z.string().trim().min(1, "is required").max(60),
+  icon: savingsIcon.optional().default("piggy"),
+  target: positiveMoney.nullable().optional().default(null),
+  targetDate: date.nullable().optional().default(null),
+  monthlyPlan: amountOrMore.optional().default(0),
+  /** Money already saved for it, put in straight away. */
+  initial: amountOrMore.optional().default(0),
+});
+export const savingsUpdateSchema = z.object({
+  name: z.string().trim().min(1, "is required").max(60).optional(),
+  icon: savingsIcon.optional(),
+  target: positiveMoney.nullable().optional(),
+  targetDate: date.nullable().optional(),
+  monthlyPlan: amountOrMore.optional(),
+  archived: z.boolean().optional(),
+  sortOrder: z.number().int().min(0).max(10000).optional(),
+});
+/** Positive = put in, negative = take out. */
+export const savingsMoveSchema = z.object({
+  amount: money.refine((n) => n !== 0, "can't be 0"),
+  date: date.optional(),
+  note: z.string().trim().max(200).optional().default(""),
+});
+/** Divide money over several goals in one go. */
+export const savingsDistributeSchema = z.object({
+  moves: z
+    .array(z.object({ goalId: z.string().min(1).max(40), amount: positiveMoney }))
+    .min(1)
+    .max(50)
+    .refine((m) => new Set(m.map((x) => x.goalId)).size === m.length, "lists a goal twice"),
+  date: date.optional(),
+  note: z.string().trim().max(200).optional().default(""),
+});
+
+const quantity = z.number().min(0).max(1e12);
+export const investmentCreateSchema = z.object({
+  name: z.string().trim().min(1, "is required").max(60),
+  type: investmentType,
+  symbol: z.string().trim().max(20).optional().default(""),
+  quantity: quantity.nullable().optional().default(null),
+  invested: amountOrMore,
+  /** Left out = worth what was paid. */
+  value: amountOrMore.optional(),
+  valueDate: date.optional(),
+  note: z.string().trim().max(300).optional().default(""),
+});
+export const investmentUpdateSchema = z.object({
+  name: z.string().trim().min(1, "is required").max(60).optional(),
+  type: investmentType.optional(),
+  symbol: z.string().trim().max(20).optional(),
+  quantity: quantity.nullable().optional(),
+  invested: amountOrMore.optional(),
+  value: amountOrMore.optional(),
+  valueDate: date.optional(),
+  note: z.string().trim().max(300).optional(),
+  sold: z.boolean().optional(),
+  sortOrder: z.number().int().min(0).max(10000).optional(),
+});

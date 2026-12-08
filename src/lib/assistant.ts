@@ -8,7 +8,7 @@ import { aiError, anthropic } from "./ai.js";
 import { prisma } from "./db.js";
 import { financeFacts, financeSummary, shiftMonth, toTransactionDTO } from "./finance.js";
 import { ApiError } from "./http.js";
-import { budgetSchema, taskCreateSchema, taskUpdateSchema, txCreateSchema } from "./validation.js";
+import { budgetSchema, taskCreateSchema, taskUpdateSchema, savingsCreateSchema, savingsMoveSchema, txCreateSchema } from "./validation.js";
 import { minutesNowInTz, pad2, shiftDate, streakCount } from "../shared/logic.js";
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, type AiAction, type AiInsight, type AiMemoryItem } from "../shared/types.js";
 import type { Prisma } from "@prisma/client";
@@ -352,6 +352,30 @@ export const TOOLS: Tool[] = [
     },
   },
   {
+    name: "create_savings_goal",
+    description:
+      "Propose a savings goal: a pot of money set aside for something (emergency fund, a trip, a laptop). Amounts in normal units.",
+    input_schema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        target: { type: "number", description: "How much to reach. Leave out for an open pot." },
+        target_date: dateProp,
+        monthly_plan: { type: "number", description: "What to put in each month." },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "add_to_savings",
+    description: "Propose moving free-to-spend money into one of the user's savings goals (ids are in the money snapshot). amount in normal units.",
+    input_schema: {
+      type: "object",
+      properties: { goal_id: { type: "string" }, amount: { type: "number" } },
+      required: ["goal_id", "amount"],
+    },
+  },
+  {
     name: "start_break",
     description:
       "Propose starting a break. Only when the timer says a break can start. Pick short or long from how long they've " +
@@ -477,6 +501,35 @@ async function propose(u: UserCtx, name: string, raw: unknown): Promise<AiAction
       const body = budgetSchema.parse({ category: i.category, monthlyLimit: toCents(i.monthly_limit) });
       return { id, type: "set_budget", label: `Budget ${body.category}: ${money(body.monthlyLimit, u.currency)}/month`, requests: [{ method: "PUT", path: "/api/finance/budgets", body }] };
     }
+    case "create_savings_goal": {
+      const i = z
+        .object({ name: str.min(1), target: z.number().positive().optional(), target_date: z.string().optional(), monthly_plan: z.number().min(0).optional() })
+        .parse(raw);
+      const body = savingsCreateSchema.parse({
+        name: i.name,
+        target: i.target ? toCents(i.target) : null,
+        targetDate: i.target_date || null,
+        monthlyPlan: i.monthly_plan ? toCents(i.monthly_plan) : 0,
+      });
+      return {
+        id,
+        type: "create_savings_goal",
+        label: `Savings goal: ${short(body.name, 30)}${body.target ? ` · ${money(body.target, u.currency)}` : ""}${body.monthlyPlan ? ` · ${money(body.monthlyPlan, u.currency)}/month` : ""}`,
+        requests: [{ method: "POST", path: "/api/finance/savings", body }],
+      };
+    }
+    case "add_to_savings": {
+      const i = z.object({ goal_id: str.min(1), amount: z.number().positive() }).parse(raw);
+      const goal = await prisma.savingsGoal.findFirst({ where: { id: i.goal_id, userId: u.id, archived: false }, select: { id: true, name: true } });
+      if (!goal) throw new ApiError(404, `No savings goal with id ${i.goal_id}.`);
+      const body = savingsMoveSchema.parse({ amount: toCents(i.amount) });
+      return {
+        id,
+        type: "add_to_savings",
+        label: `Set aside ${money(body.amount, u.currency)} for ${short(goal.name, 30)}`,
+        requests: [{ method: "POST", path: `/api/finance/savings/${goal.id}/move`, body: { amount: body.amount, note: body.note } }],
+      };
+    }
     case "start_break": {
       const i = z.object({ length: z.enum(["short", "long"]), activity: z.string().trim().max(160) }).parse(raw);
       const mode = i.length === "long" ? "longBreak" : "shortBreak";
@@ -555,14 +608,14 @@ async function readTool(u: UserCtx, name: string, raw: unknown): Promise<string>
   return "Unknown tool.";
 }
 
-const WRITE_TOOLS = new Set(["create_task", "update_task", "delete_task", "create_goal", "add_transaction", "set_budget", "start_focus", "start_break"]);
+const WRITE_TOOLS = new Set(["create_task", "update_task", "delete_task", "create_goal", "add_transaction", "set_budget", "create_savings_goal", "add_to_savings", "start_focus", "start_break"]);
 
 const CHAT_SYSTEM = `You are the assistant inside Focus System: focused work (focus sessions, tasks, goals) and personal money.
 You help the user decide what to do, plan and schedule their day, break work down, get unstuck, keep focus, and
 understand and control their spending. A snapshot of their data is below; use the read tools for more. Never invent data.
 
 Doing things: use the write tools (create_task, update_task, delete_task, create_goal, add_transaction, set_budget,
-start_focus, start_break). They don't run anything: each becomes a button the user taps to confirm, so propose freely when the user
+create_savings_goal, add_to_savings, start_focus, start_break). They don't run anything: each becomes a button the user taps to confirm, so propose freely when the user
 asks for something or it clearly helps, then say briefly what you've lined up. When the user lists several things
 (often dictated by voice), create one task per item. When asked to plan or schedule, give tasks start/end times that
 fit between their existing timed tasks, start after the current time, use focus-session-sized blocks, and leave short

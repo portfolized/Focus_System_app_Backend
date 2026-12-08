@@ -375,7 +375,9 @@ export interface FinanceSummaryDTO {
   /** That month's transactions, newest first. */
   transactions: TransactionDTO[];
   totals: {
+    /** Accounts plus investment holdings, minus what is owed. */
     netWorth: number;
+    /** Positive account balances plus the value of the investment holdings. */
     assets: number;
     liabilities: number; // positive number owed
     income: number;
@@ -402,6 +404,114 @@ export interface FinanceSummaryDTO {
   /** Every day of `month`. */
   daily: { date: string; income: number; expense: number }[];
   topExpenses: TransactionDTO[];
+  /** Savings goals and what is left to spend. Always "now", whatever month is viewed. */
+  plan: MoneyPlanDTO;
+  /** Investment holdings. Always "now". */
+  portfolio: PortfolioDTO;
+}
+
+// ---------------------------------------------------------------- savings goals & free to spend
+
+/** Account types that count as money you can divide up (cards, loans and investments don't). */
+export const MONEY_TYPES: readonly AccountType[] = ["cash", "bank", "savings"];
+
+export const SAVINGS_ICONS = ["piggy", "shield", "home", "car", "plane", "laptop", "school", "gift", "heart", "star"] as const;
+export type SavingsIcon = (typeof SAVINGS_ICONS)[number];
+
+/** done = target reached · on_track / behind = against the target date · none = nothing to judge. */
+export type SavingsStatus = "done" | "on_track" | "behind" | "none";
+
+export interface SavingsGoalDTO {
+  id: string;
+  name: string;
+  icon: SavingsIcon;
+  /** null = an open pot with no target. */
+  target: number | null;
+  targetDate: string | null; // YYYY-MM-DD
+  /** What the user means to put in each month (0 = no plan). */
+  monthlyPlan: number;
+  /** Money sitting in it now. */
+  saved: number;
+  savedThisMonth: number;
+  /** target − saved, never below 0; 0 without a target. */
+  remaining: number;
+  /** What it takes per month to reach the target by the target date; null without both. */
+  neededPerMonth: number | null;
+  /** The pace used for the forecast: the monthly plan, else the average of the last 3 months. */
+  pace: number;
+  /** YYYY-MM the target is reached at that pace; null when unknown or already reached. */
+  projectedMonth: string | null;
+  status: SavingsStatus;
+  /** Closed: its money counts as free again. */
+  archived: boolean;
+  sortOrder: number;
+}
+
+export interface SavingsMoveDTO {
+  id: string;
+  goalId: string;
+  /** Positive = put in, negative = taken out. */
+  amount: number;
+  date: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface MoneyPlanDTO {
+  /** Balance of the cash, bank and savings accounts (not archived). */
+  money: number;
+  /** Owed on cards right now: kept back for the bill. */
+  cardDebt: number;
+  /** Total sitting in the open savings goals. */
+  setAside: number;
+  /** money − cardDebt − setAside. Negative = more set aside than there is. */
+  spendable: number;
+  /** Days left in the current month, today included. */
+  daysLeft: number;
+  /** spendable / daysLeft, 0 when nothing is free. */
+  perDay: number;
+  monthlyPlanTotal: number;
+  savedThisMonth: number;
+  /** True when at least one cash, bank or savings account exists. */
+  hasMoneyAccounts: boolean;
+  goals: SavingsGoalDTO[];
+  /** Latest moves, newest first. */
+  recentMoves: SavingsMoveDTO[];
+}
+
+// ---------------------------------------------------------------- investments
+
+export const INVESTMENT_TYPES = ["stocks", "funds", "crypto", "gold", "deposit", "property", "retirement", "bonds", "other"] as const;
+export type InvestmentType = (typeof INVESTMENT_TYPES)[number];
+
+export interface InvestmentDTO {
+  id: string;
+  name: string;
+  type: InvestmentType;
+  symbol: string;
+  quantity: number | null;
+  /** What was paid in. */
+  invested: number;
+  /** What it is worth now (typed in by the user). */
+  value: number;
+  valueDate: string; // YYYY-MM-DD the value was last updated
+  gain: number;
+  /** gain / invested; null when nothing was invested. */
+  returnRate: number | null;
+  note: string;
+  /** Sold holdings stay in the list but count for nothing. */
+  sold: boolean;
+  sortOrder: number;
+}
+
+export interface PortfolioDTO {
+  invested: number;
+  value: number;
+  gain: number;
+  returnRate: number | null;
+  /** Holdings still held, grouped by type, largest first. share is 0..1 of the value. */
+  byType: { type: InvestmentType; value: number; invested: number; share: number; count: number }[];
+  holdings: InvestmentDTO[];
 }
 
 // ---------------------------------------------------------------- AI actions
@@ -416,6 +526,8 @@ export type AiActionType =
   | "create_goal"
   | "add_transaction"
   | "set_budget"
+  | "create_savings_goal"
+  | "add_to_savings"
   | "start_focus"
   | "start_break";
 

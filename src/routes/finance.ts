@@ -3,11 +3,18 @@ import { prisma } from "../lib/db.js";
 import { currentUser, requireAuth } from "../lib/auth.js";
 import { badRequest, notFound, requestToday } from "../lib/http.js";
 import { financeSummary, monthRange, toBudgetDTO, toTransactionDTO, accountsWithBalances } from "../lib/finance.js";
+import { goalSaved, moneyPlan, portfolio, STARTING_NOTE } from "../lib/savings.js";
 import {
   accountCreateSchema,
   accountUpdateSchema,
   budgetSchema,
+  investmentCreateSchema,
+  investmentUpdateSchema,
   monthSchema,
+  savingsCreateSchema,
+  savingsDistributeSchema,
+  savingsMoveSchema,
+  savingsUpdateSchema,
   txCreateSchema,
   txQuerySchema,
   txUpdateSchema,
@@ -200,4 +207,147 @@ financeRouter.delete("/budgets/:id", async (req, res) => {
   const { count } = await prisma.budget.deleteMany({ where: { id: req.params.id, userId: user.id } });
   if (!count) throw notFound("Budget not found");
   res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------- savings goals
+
+/** The fresh money plan, sent back after every savings write. */
+async function planFor(userId: string, today: string) {
+  return moneyPlan(userId, await accountsWithBalances(userId), today);
+}
+
+financeRouter.post("/savings", async (req, res) => {
+  const user = currentUser(req);
+  const today = requestToday(req, user.timezone);
+  const body = savingsCreateSchema.parse(req.body);
+  const count = await prisma.savingsGoal.count({ where: { userId: user.id } });
+  if (count >= 50) throw badRequest("You can have up to 50 savings goals");
+  const goal = await prisma.savingsGoal.create({
+    data: {
+      userId: user.id,
+      name: body.name,
+      icon: body.icon,
+      target: body.target == null ? null : BigInt(body.target),
+      targetDate: body.targetDate,
+      monthlyPlan: BigInt(body.monthlyPlan),
+      sortOrder: count,
+      ...(body.initial > 0
+        ? { moves: { create: { userId: user.id, amount: BigInt(body.initial), date: today, note: STARTING_NOTE } } }
+        : {}),
+    },
+  });
+  res.status(201).json({ id: goal.id, plan: await planFor(user.id, today) });
+});
+
+/** POST /api/finance/savings/distribute — divide money over several goals in one go. */
+financeRouter.post("/savings/distribute", async (req, res) => {
+  const user = currentUser(req);
+  const today = requestToday(req, user.timezone);
+  const body = savingsDistributeSchema.parse(req.body);
+  const ids = body.moves.map((m) => m.goalId);
+  const owned = await prisma.savingsGoal.count({ where: { userId: user.id, archived: false, id: { in: ids } } });
+  if (owned !== ids.length) throw notFound("Savings goal not found");
+  await prisma.savingsMove.createMany({
+    data: body.moves.map((m) => ({ userId: user.id, goalId: m.goalId, amount: BigInt(m.amount), date: body.date ?? today, note: body.note })),
+  });
+  res.status(201).json({ plan: await planFor(user.id, today) });
+});
+
+financeRouter.patch("/savings/:id", async (req, res) => {
+  const user = currentUser(req);
+  const body = savingsUpdateSchema.parse(req.body);
+  const { target, monthlyPlan, ...rest } = body;
+  const { count } = await prisma.savingsGoal.updateMany({
+    where: { id: req.params.id, userId: user.id },
+    data: {
+      ...rest,
+      ...(target !== undefined ? { target: target == null ? null : BigInt(target) } : {}),
+      ...(monthlyPlan !== undefined ? { monthlyPlan: BigInt(monthlyPlan) } : {}),
+    },
+  });
+  if (!count) throw notFound("Savings goal not found");
+  res.json({ plan: await planFor(user.id, requestToday(req, user.timezone)) });
+});
+
+/** Deleting a goal frees the money that was in it. */
+financeRouter.delete("/savings/:id", async (req, res) => {
+  const user = currentUser(req);
+  const { count } = await prisma.savingsGoal.deleteMany({ where: { id: req.params.id, userId: user.id } });
+  if (!count) throw notFound("Savings goal not found");
+  res.json({ plan: await planFor(user.id, requestToday(req, user.timezone)) });
+});
+
+/** POST /api/finance/savings/:id/move — put money in (positive) or take it out (negative). */
+financeRouter.post("/savings/:id/move", async (req, res) => {
+  const user = currentUser(req);
+  const today = requestToday(req, user.timezone);
+  const body = savingsMoveSchema.parse(req.body);
+  const goal = await prisma.savingsGoal.findFirst({ where: { id: req.params.id, userId: user.id } });
+  if (!goal) throw notFound("Savings goal not found");
+  if (body.amount < 0 && -body.amount > (await goalSaved(user.id, goal.id))) throw badRequest("That is more than this goal holds");
+  await prisma.savingsMove.create({
+    data: { userId: user.id, goalId: goal.id, amount: BigInt(body.amount), date: body.date ?? today, note: body.note },
+  });
+  res.status(201).json({ plan: await planFor(user.id, today) });
+});
+
+/** DELETE /api/finance/savings/moves/:id — undo one move. */
+financeRouter.delete("/savings/moves/:id", async (req, res) => {
+  const user = currentUser(req);
+  const move = await prisma.savingsMove.findFirst({ where: { id: req.params.id, userId: user.id } });
+  if (!move) throw notFound("Move not found");
+  if (move.amount > 0n && (await goalSaved(user.id, move.goalId)) < Number(move.amount)) {
+    throw badRequest("That money was already taken out again");
+  }
+  await prisma.savingsMove.delete({ where: { id: move.id } });
+  res.json({ plan: await planFor(user.id, requestToday(req, user.timezone)) });
+});
+
+// ---------------------------------------------------------------- investments
+
+financeRouter.post("/investments", async (req, res) => {
+  const user = currentUser(req);
+  const today = requestToday(req, user.timezone);
+  const body = investmentCreateSchema.parse(req.body);
+  const count = await prisma.investment.count({ where: { userId: user.id } });
+  if (count >= 200) throw badRequest("You can have up to 200 investments");
+  const i = await prisma.investment.create({
+    data: {
+      userId: user.id,
+      name: body.name,
+      type: body.type,
+      symbol: body.symbol,
+      quantity: body.quantity,
+      invested: BigInt(body.invested),
+      value: BigInt(body.value ?? body.invested),
+      valueDate: body.valueDate ?? today,
+      note: body.note,
+      sortOrder: count,
+    },
+  });
+  res.status(201).json({ id: i.id, portfolio: await portfolio(user.id) });
+});
+
+financeRouter.patch("/investments/:id", async (req, res) => {
+  const user = currentUser(req);
+  const body = investmentUpdateSchema.parse(req.body);
+  const { invested, value, valueDate, ...rest } = body;
+  const { count } = await prisma.investment.updateMany({
+    where: { id: req.params.id, userId: user.id },
+    data: {
+      ...rest,
+      ...(invested !== undefined ? { invested: BigInt(invested) } : {}),
+      // A new value is dated today unless the caller says otherwise.
+      ...(value !== undefined ? { value: BigInt(value), valueDate: valueDate ?? requestToday(req, user.timezone) } : valueDate ? { valueDate } : {}),
+    },
+  });
+  if (!count) throw notFound("Investment not found");
+  res.json({ portfolio: await portfolio(user.id) });
+});
+
+financeRouter.delete("/investments/:id", async (req, res) => {
+  const user = currentUser(req);
+  const { count } = await prisma.investment.deleteMany({ where: { id: req.params.id, userId: user.id } });
+  if (!count) throw notFound("Investment not found");
+  res.json({ portfolio: await portfolio(user.id) });
 });

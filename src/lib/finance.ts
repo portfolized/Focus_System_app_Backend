@@ -7,9 +7,9 @@ import {
   type BudgetDTO,
   type FinanceAccountDTO,
   type FinanceSummaryDTO,
-
   type TransactionDTO,
 } from "../shared/types.js";
+import { moneyPlan, portfolio } from "./savings.js";
 
 const n = (v: bigint | number | null | undefined) => Number(v ?? 0);
 
@@ -84,8 +84,9 @@ export async function financeSummary(userId: string, currency: string, month: st
   const prev = monthRange(shiftMonth(month, -1));
   const trendStart = monthRange(shiftMonth(month, -11)).start;
 
-  const [accounts, budgets, monthTx, dayTotals, prevByCat] = await Promise.all([
+  const [accounts, holdings, budgets, monthTx, dayTotals, prevByCat] = await Promise.all([
     accountsWithBalances(userId),
+    portfolio(userId),
     prisma.budget.findMany({ where: { userId }, orderBy: { category: "asc" } }),
     prisma.transaction.findMany({
       where: { userId, date: { gte: start, lt: end } },
@@ -170,6 +171,9 @@ export async function financeSummary(userId: string, currency: string, month: st
     if (a.balance > 0) assets += a.balance;
     else if (a.balance < 0) liabilities += -a.balance;
   }
+  // Investment holdings are assets too.
+  assets += holdings.value;
+  const plan = await moneyPlan(userId, accounts, today);
   const budgetTotal = budgets.reduce((s, b) => s + n(b.monthlyLimit), 0);
   const budgetSpent = byCategory.reduce((s, c) => s + (c.budget != null ? c.amount : 0), 0);
 
@@ -205,6 +209,8 @@ export async function financeSummary(userId: string, currency: string, month: st
       .sort((a, b) => n(b.amount) - n(a.amount))
       .slice(0, 5)
       .map(toTransactionDTO),
+    plan,
+    portfolio: holdings,
   };
 }
 
@@ -212,7 +218,9 @@ export async function financeSummary(userId: string, currency: string, month: st
 export function financeFacts(s: FinanceSummaryDTO) {
   const fmt = (c: number) => `${(c / 100).toFixed(2)} ${s.currency}`;
   const t = s.totals;
-  if (!s.accounts.length && !t.txCount && !t.prevExpense) return "No money tracked yet.";
+  const goals = s.plan.goals.filter((g) => !g.archived);
+  const held = s.portfolio.holdings.filter((h) => !h.sold);
+  if (!s.accounts.length && !t.txCount && !t.prevExpense && !goals.length && !held.length) return "No money tracked yet.";
   const lines = [
     `Net worth ${fmt(t.netWorth)} (assets ${fmt(t.assets)}, owed ${fmt(t.liabilities)}).`,
     `This month: income ${fmt(t.income)}, spent ${fmt(t.expense)}, saved ${fmt(t.net)}${t.savingsRate != null ? ` (${Math.round(t.savingsRate * 100)}%)` : ""}.`,
@@ -224,6 +232,41 @@ export function financeFacts(s: FinanceSummaryDTO) {
         s.byCategory
           .slice(0, 8)
           .map((c) => `${c.category} ${fmt(c.amount)}${c.budget != null ? ` of ${fmt(c.budget)} budget` : ""}`)
+          .join("; ") +
+        ".",
+    );
+  }
+  const p = s.plan;
+  if (p.hasMoneyAccounts || goals.length) {
+    lines.push(
+      `Free to spend now ${fmt(p.spendable)} (cash, bank and savings accounts ${fmt(p.money)}` +
+        `${p.cardDebt ? `, minus card bills ${fmt(p.cardDebt)}` : ""}, minus ${fmt(p.setAside)} set aside in savings goals)` +
+        `${p.perDay > 0 ? `; about ${fmt(p.perDay)} a day for the ${p.daysLeft} days left this month` : ""}.`,
+    );
+  }
+  if (goals.length) {
+    lines.push(
+      "Savings goals: " +
+        goals
+          .slice(0, 12)
+          .map(
+            (g) =>
+              `[${g.id}] ${g.name} ${fmt(g.saved)}${g.target != null ? ` of ${fmt(g.target)}` : ""}` +
+              `${g.targetDate ? ` by ${g.targetDate}` : ""}${g.monthlyPlan ? `, plan ${fmt(g.monthlyPlan)}/month` : ""}` +
+              `${g.status !== "none" ? ` (${g.status.replace("_", " ")})` : ""}`,
+          )
+          .join("; ") +
+        ".",
+    );
+  }
+  if (held.length) {
+    const f = s.portfolio;
+    lines.push(
+      `Investments worth ${fmt(f.value)} (paid in ${fmt(f.invested)}, ${f.gain >= 0 ? "gain" : "loss"} ${fmt(Math.abs(f.gain))}` +
+        `${f.returnRate != null ? `, ${(f.returnRate * 100).toFixed(1)}%` : ""}): ` +
+        held
+          .slice(0, 12)
+          .map((h) => `${h.name} (${h.type}) ${fmt(h.value)}`)
           .join("; ") +
         ".",
     );

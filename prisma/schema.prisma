@@ -13,14 +13,14 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
+  id           String @id @default(cuid())
+  email        String @unique
   name         String
   passwordHash String
   // Bumped on password change / "log out everywhere" to invalidate old tokens.
-  tokenVersion Int      @default(0)
-  timezone     String   @default("UTC")
-  xp           Int      @default(0)
+  tokenVersion Int    @default(0)
+  timezone     String @default("UTC")
+  xp           Int    @default(0)
 
   // Focus timer settings (minutes)
   pomoWork         Int     @default(25)
@@ -56,6 +56,9 @@ model User {
   finAccounts   FinanceAccount[]
   transactions  Transaction[]
   budgets       Budget[]
+  savingsGoals  SavingsGoal[]
+  savingsMoves  SavingsMove[]
+  investments   Investment[]
 }
 
 model Goal {
@@ -75,24 +78,24 @@ model Goal {
 }
 
 model Task {
-  id            String    @id @default(cuid())
-  userId        String
-  goalId        String?
-  title         String
-  description   String    @default("")
-  completed     Boolean   @default(false)
-  completedAt   DateTime?
-  dueDate       String? // YYYY-MM-DD in the user's local calendar; null = in the goal's queue (not scheduled yet)
-  startTime     String? // HH:mm
-  endTime       String? // HH:mm
-  eisenhower    String? // do-first | schedule | delegate | eliminate
-  isPriority    Boolean   @default(false) // "Eat the frog"
-  pomodoroCount Int       @default(0)
-  xpAwarded     Int       @default(0) // XP granted for completing; refunded if un-completed
-  googleEventId String? // Google Calendar event mirrored from this task (null = not synced)
-  googleImported Boolean @default(false) // the event existed before (imported): never edited or deleted by us
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id             String    @id @default(cuid())
+  userId         String
+  goalId         String?
+  title          String
+  description    String    @default("")
+  completed      Boolean   @default(false)
+  completedAt    DateTime?
+  dueDate        String? // YYYY-MM-DD in the user's local calendar; null = in the goal's queue (not scheduled yet)
+  startTime      String? // HH:mm
+  endTime        String? // HH:mm
+  eisenhower     String? // do-first | schedule | delegate | eliminate
+  isPriority     Boolean   @default(false) // "Eat the frog"
+  pomodoroCount  Int       @default(0)
+  xpAwarded      Int       @default(0) // XP granted for completing; refunded if un-completed
+  googleEventId  String? // Google Calendar event mirrored from this task (null = not synced)
+  googleImported Boolean   @default(false) // the event existed before (imported): never edited or deleted by us
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   goal     Goal?     @relation(fields: [goalId], references: [id], onDelete: SetNull)
@@ -173,14 +176,14 @@ model GoogleAccount {
 
 // Daily per-app screen time reported by the phone (Android usage access).
 model ScreenTimeDay {
-  id          String @id @default(cuid())
+  id          String   @id @default(cuid())
   userId      String
   date        String // YYYY-MM-DD (device local day)
   packageName String
-  appLabel    String @default("")
-  category    String @default("other") // social | video | messaging | games | browser | productivity | other
-  minutes     Int    @default(0)
-  opens       Int    @default(0)
+  appLabel    String   @default("")
+  category    String   @default("other") // social | video | messaging | games | browser | productivity | other
+  minutes     Int      @default(0)
+  opens       Int      @default(0)
   updatedAt   DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -191,13 +194,13 @@ model ScreenTimeDay {
 
 // Reel Score: short videos watched / blocked per platform per day (counted on the phone).
 model ReelStatDay {
-  id       String @id @default(cuid())
-  userId   String
-  date     String // YYYY-MM-DD
-  platform String // instagram | tiktok | youtube | facebook | snapchat
-  watched  Int    @default(0)
-  blocked  Int    @default(0)
-  minutes  Int    @default(0)
+  id        String   @id @default(cuid())
+  userId    String
+  date      String // YYYY-MM-DD
+  platform  String // instagram | tiktok | youtube | facebook | snapchat
+  watched   Int      @default(0)
+  blocked   Int      @default(0)
+  minutes   Int      @default(0)
   updatedAt DateTime @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -211,7 +214,7 @@ model FinanceAccount {
   id             String   @id @default(cuid())
   userId         String
   name           String
-  type           String   // cash | bank | card | savings | investment | loan
+  type           String // cash | bank | card | savings | investment | loan
   openingBalance BigInt   @default(0)
   archived       Boolean  @default(false)
   sortOrder      Int      @default(0)
@@ -228,11 +231,11 @@ model FinanceAccount {
 model Transaction {
   id          String   @id @default(cuid())
   userId      String
-  kind        String   // income | expense | transfer
-  amount      BigInt   // always positive
+  kind        String // income | expense | transfer
+  amount      BigInt // always positive
   category    String   @default("")
   note        String   @default("")
-  date        String   // YYYY-MM-DD
+  date        String // YYYY-MM-DD
   accountId   String?
   toAccountId String?
   createdAt   DateTime @default(now())
@@ -256,4 +259,63 @@ model Budget {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, category])
+}
+
+/// A pot of money set aside for something: a goal with a target, or an open-ended fund.
+model SavingsGoal {
+  id          String   @id @default(cuid())
+  userId      String
+  name        String
+  icon        String   @default("piggy")
+  target      BigInt? // null = no target, just a pot
+  targetDate  String? // YYYY-MM-DD
+  monthlyPlan BigInt   @default(0) // what the user means to put in each month
+  archived    Boolean  @default(false) // closed: its money is free again
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user  User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  moves SavingsMove[]
+
+  @@index([userId])
+}
+
+/// Money put into (+) or taken out of (−) a savings goal. A goal's saved amount is the sum of these.
+model SavingsMove {
+  id        String   @id @default(cuid())
+  userId    String
+  goalId    String
+  amount    BigInt // signed, never 0
+  date      String // YYYY-MM-DD
+  note      String   @default("")
+  createdAt DateTime @default(now())
+
+  user User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  goal SavingsGoal @relation(fields: [goalId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+  @@index([goalId])
+}
+
+/// One investment holding. The user keeps `value` up to date by hand.
+model Investment {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  type      String // stocks | funds | crypto | gold | deposit | property | retirement | bonds | other
+  symbol    String   @default("")
+  quantity  Float?
+  invested  BigInt   @default(0) // what was paid in
+  value     BigInt   @default(0) // what it is worth now
+  valueDate String // YYYY-MM-DD the value was last updated
+  note      String   @default("")
+  sold      Boolean  @default(false)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
