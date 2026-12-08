@@ -9,7 +9,7 @@ import { prisma } from "./db.js";
 import { financeFacts, financeSummary, shiftMonth, toTransactionDTO } from "./finance.js";
 import { ApiError } from "./http.js";
 import { budgetSchema, taskCreateSchema, taskUpdateSchema, txCreateSchema } from "./validation.js";
-import { fmtDateShort, minutesNowInTz, pad2, shiftDate, streakCount } from "../shared/logic.js";
+import { minutesNowInTz, pad2, shiftDate, streakCount } from "../shared/logic.js";
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, type AiAction, type AiInsight, type AiMemoryItem } from "../shared/types.js";
 import type { Prisma } from "@prisma/client";
 
@@ -47,8 +47,11 @@ const nowHHMM = (tz: string) => {
 const toCents = (major: number) => Math.round(major * 100);
 const firstName = (name: string) => name.trim().split(/\s+/)[0] ?? "";
 const short = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+/** "2026-12-10" → "Thu 10 Dec" (day-first, like the clients). */
+const dayLabel = (d: string) =>
+  new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const when = (date: string | null | undefined, today: string) =>
-  date === null ? "someday" : !date || date === today ? "today" : date === shiftDate(today, 1) ? "tomorrow" : fmtDateShort(date);
+  date === null ? "someday" : !date || date === today ? "today" : date === shiftDate(today, 1) ? "tomorrow" : dayLabel(date);
 
 // ---------------------------------------------------------------- data views (also used as tool results)
 
