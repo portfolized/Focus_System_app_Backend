@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { Router } from "express";
 import { prisma } from "../lib/db.js";
 import { currentUser, requireAuth } from "../lib/auth.js";
@@ -8,7 +9,7 @@ import { toFocusDTO, toUserDTO } from "../lib/serialize.js";
 import { findOwnedTask } from "../lib/tasks.js";
 import { focusActionSchema, settingsSchema } from "../lib/validation.js";
 import { youtubeId } from "../shared/logic.js";
-import { normalizeGuard, REEL_PLATFORMS, type GuardConfig } from "../shared/types.js";
+import { normalizeGuard, normalizeRewards, REEL_PLATFORMS, type GuardConfig } from "../shared/types.js";
 
 /** True when `next` protects less than `cur` (a rule turned off, an app removed, a smaller budget…). */
 function loosens(cur: GuardConfig, next: GuardConfig) {
@@ -77,7 +78,7 @@ focusRouter.post("/", async (req, res) => {
 export const settingsRouter = Router();
 settingsRouter.patch("/", requireAuth, async (req, res) => {
   const user = currentUser(req);
-  const { guard, ...rest } = settingsSchema.parse(req.body);
+  const { guard, rewardItems, ...rest } = settingsSchema.parse(req.body);
   if (rest.youtubeUrl && !youtubeId(rest.youtubeUrl)) throw badRequest("Paste a valid YouTube link");
 
   if (guard) {
@@ -91,7 +92,14 @@ settingsRouter.patch("/", requireAuth, async (req, res) => {
   }
   const updated = await prisma.user.update({
     where: { id: user.id },
-    data: { ...rest, ...(guard ? { guardConfig: guard } : {}) },
+    data: {
+      ...rest,
+      ...(guard ? { guardConfig: guard } : {}),
+      // Editing the reward list keeps what was already spent and the history.
+      ...(rewardItems
+        ? { rewards: { ...normalizeRewards(user.rewards), items: rewardItems } as unknown as Prisma.InputJsonValue }
+        : {}),
+    },
   });
 
   // Like the original: a paused timer picks up the new length for its current phase.

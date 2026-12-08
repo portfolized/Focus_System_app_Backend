@@ -115,15 +115,35 @@ export function youtubeId(url: string | null | undefined) {
   return match ? match[1] : "";
 }
 
-export function streakCount(days: string[], today: string) {
-  if (!days.length) return 0;
-  const sorted = [...days].sort().reverse();
-  const end = new Date(today + "T00:00:00").getTime();
+/**
+ * Current streak in days, with a weekly freeze:
+ * - A day that isn't done yet (today) doesn't break the streak; it counts once something is done.
+ * - One missed day per 7 days is forgiven ("freeze") when the streak continues on both sides of it.
+ */
+export function streakInfo(days: string[], today: string): { count: number; frozen: string[] } {
+  const done = new Set(days);
+  if (!done.size) return { count: 0, frozen: [] };
+  let cursor = done.has(today) ? today : shiftDate(today, -1);
   let count = 0;
-  for (const s of sorted) {
-    const diff = Math.round((end - new Date(s + "T00:00:00").getTime()) / 86400000);
-    if (diff === count) count++;
-    else if (diff > count) break;
+  let walked = 0;
+  let lastFreezeAt = -Infinity;
+  const frozen: string[] = [];
+  // Bounded walk (10 years) so bad data can't loop forever.
+  while (walked < 3700) {
+    if (done.has(cursor)) {
+      count++;
+    } else if (count > 0 && walked - lastFreezeAt >= 7 && done.has(shiftDate(cursor, -1))) {
+      frozen.push(cursor);
+      lastFreezeAt = walked;
+    } else {
+      break;
+    }
+    cursor = shiftDate(cursor, -1);
+    walked++;
   }
-  return count;
+  return { count, frozen };
+}
+
+export function streakCount(days: string[], today: string) {
+  return streakInfo(days, today).count;
 }

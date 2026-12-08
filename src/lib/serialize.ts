@@ -1,6 +1,7 @@
 import type { FocusState, Goal, PomoLog, Subtask, Task, User } from "@prisma/client";
 import {
   normalizeGuard,
+  normalizeRewards,
   type BreakIdea,
   type Eisenhower,
   type FocusDTO,
@@ -61,6 +62,7 @@ export function toUserDTO(u: User): UserDTO {
       reminderMinutes: u.reminderMinutes,
       customBreaks: toBreakIdeas(u.customBreaks),
       guard: normalizeGuard(u.guardConfig),
+      rewards: normalizeRewards(u.rewards),
     },
   };
 }

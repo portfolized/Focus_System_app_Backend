@@ -36,6 +36,8 @@ model User {
   customBreaks     Json    @default("[]")
   // Focus Guard: app blocking + short-video (reels) controls, shared by every device. See GuardConfig in shared/types.
   guardConfig      Json    @default("{}")
+  // Personal rewards bought with focus sessions: { items: [{ id, title, cost }], spent, history }. See RewardsState.
+  rewards          Json    @default("{}")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

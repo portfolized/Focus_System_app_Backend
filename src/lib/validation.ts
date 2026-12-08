@@ -110,6 +110,16 @@ export const settingsSchema = z.object({
   youtubeUrl: z.string().max(500).optional(),
   alarmEnabled: z.boolean().optional(),
   reminderMinutes: z.number().int().min(-1).max(240).optional(),
+  rewardItems: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(40),
+        title: z.string().trim().min(1, "is required").max(120),
+        cost: z.number().int().min(1).max(50),
+      }),
+    )
+    .max(30)
+    .optional(),
   customBreaks: z
     .array(
       z.object({

@@ -53,6 +53,10 @@ async function ask<T extends z.ZodType>(schema: T, prompt: string): Promise<z.in
     }
     if (err instanceof RateLimitError) throw new ApiError(429, "The assistant is busy, try again in a minute");
     if (err instanceof APIConnectionTimeoutError) throw new ApiError(504, "The assistant took too long, try again");
+    if (err instanceof APIError && err.status === 400 && /credit balance/i.test(err.message)) {
+      console.error("[ai] no credits:", err.message);
+      throw new ApiError(503, "AI is paused: the Anthropic account is out of credits (Plans & Billing)");
+    }
     if (err instanceof APIError) {
       console.error("[ai] API error", err.status, err.message);
       throw new ApiError(502, "The assistant is unavailable right now, try again");
@@ -122,4 +126,53 @@ export async function breakDownTask(input: { title: string; notes: string; exist
     .map((s) => clean(s, 300))
     .filter((s) => s && !seen.has(s.toLowerCase()))
     .slice(0, 6);
+}
+
+// ---------------------------------------------------------------- morning plan + coach
+
+const PlanSchema = z.object({
+  picks: z.array(z.object({ ref: z.string(), why: z.string() })),
+  newTasks: z.array(z.object({ title: z.string(), why: z.string() })),
+});
+
+export type PlanCandidate = { ref: string; title: string; goal: string | null; overdueDays: number; queued: boolean; isPriority: boolean };
+
+/** Picks the day's 3 most important tasks from the user's open tasks (and may propose new ones). */
+export async function planDay(input: { candidates: PlanCandidate[]; goals: string[]; note: string }) {
+  const lines = input.candidates.map(
+    (c) =>
+      `[${c.ref}] ${clean(c.title, 160)}${c.goal ? ` (goal: ${clean(c.goal, 80)})` : ""}${
+        c.overdueDays > 0 ? ` (overdue ${c.overdueDays}d)` : c.queued ? " (in queue, no date)" : " (planned today)"
+      }${c.isPriority ? " (marked main task)" : ""}`,
+  );
+  const prompt = [
+    `Goals: ${input.goals.length ? input.goals.map((g) => clean(g, 80)).join("; ") : "(none)"}`,
+    `Open tasks (ref in brackets):\n${lines.length ? lines.join("\n") : "(none)"}`,
+    input.note ? `What the user says about today: ${clean(input.note, 400)}` : "",
+    "Pick the 3 tasks that matter most today (fewer if there are fewer), most important first, using their refs. " +
+      "Prefer overdue and important work toward goals over busywork. For each give a reason of at most 10 words. " +
+      "If there are fewer than 3 good open tasks, propose new tasks in newTasks so picks + newTasks total at most 3; otherwise newTasks is empty.",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+  const out = await ask(PlanSchema, prompt);
+  const known = new Set(input.candidates.map((c) => c.ref));
+  const picks = out.picks.filter((p) => known.has(p.ref)).slice(0, 3).map((p) => ({ ref: p.ref, why: clean(p.why, 120) }));
+  const newTasks = out.newTasks.slice(0, Math.max(0, 3 - picks.length)).map((n) => ({ title: clean(n.title, 300), why: clean(n.why, 120) }));
+  return { picks, newTasks };
+}
+
+const CoachSchema = z.object({ line: z.string() });
+
+/** One short, specific, encouraging sentence based on recent numbers. */
+export async function coachLine(input: { period: "day" | "week"; facts: string[]; name: string }) {
+  const prompt = [
+    `Name: ${clean(input.name, 40) || "(unknown)"}`,
+    `Facts (${input.period === "day" ? "yesterday and today so far" : "the last 7 days"}):\n${input.facts.map((f) => `- ${f}`).join("\n")}`,
+    input.period === "day"
+      ? "Write ONE sentence (max 22 words) to start the day: specific to these facts, warm, practical, suggests the first move. No greeting, no emoji."
+      : "Write ONE sentence (max 28 words) summing up the week: name one real win and one concrete thing to try next week. No emoji.",
+  ].join("\n\n");
+  const out = await ask(CoachSchema, prompt);
+  return clean(out.line, 240);
 }

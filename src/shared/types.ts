@@ -57,6 +57,52 @@ export interface UserSettings {
   reminderMinutes: number;
   customBreaks: BreakIdea[];
   guard: GuardConfig;
+  rewards: RewardsState;
+}
+
+// ---------------------------------------------------------------- personal rewards
+
+/** A treat the user buys with finished focus sessions ("4 sessions → one episode"). */
+export interface RewardItem {
+  id: string;
+  title: string;
+  /** Price in finished focus sessions (1-50). */
+  cost: number;
+}
+
+export interface RewardRedemption {
+  rewardId: string;
+  title: string;
+  cost: number;
+  /** ISO time */
+  at: string;
+}
+
+export interface RewardsState {
+  items: RewardItem[];
+  /** Sessions already spent. Balance = all finished sessions (sum of pomoLogs.sessions) - spent. */
+  spent: number;
+  /** Most recent first, at most 30. */
+  history: RewardRedemption[];
+}
+
+export function normalizeRewards(v: unknown): RewardsState {
+  const o = v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  const items = Array.isArray(o.items)
+    ? o.items.flatMap((r) =>
+        r && typeof r === "object" && typeof r.id === "string" && typeof r.title === "string"
+          ? [{ id: r.id, title: r.title, cost: Math.min(50, Math.max(1, Math.round(Number(r.cost) || 1))) }]
+          : [],
+      )
+    : [];
+  const history = Array.isArray(o.history)
+    ? o.history.flatMap((h) =>
+        h && typeof h === "object" && typeof h.rewardId === "string" && typeof h.at === "string"
+          ? [{ rewardId: h.rewardId, title: String(h.title ?? ""), cost: Number(h.cost) || 0, at: h.at }]
+          : [],
+      )
+    : [];
+  return { items, spent: Math.max(0, Math.round(Number(o.spent) || 0)), history: history.slice(0, 30) };
 }
 
 // ---------------------------------------------------------------- Focus Guard
