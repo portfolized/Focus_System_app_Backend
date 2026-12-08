@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/db.js";
+import { disconnect as disconnectGoogle } from "../lib/google.js";
 import {
   assertNotRateLimited,
   checkPassword,
@@ -32,15 +33,21 @@ authRouter.post("/register", async (req, res) => {
   const exists = await prisma.user.findUnique({ where: { email: body.email } });
   if (exists) throw new ApiError(409, "An account with this email already exists");
 
-  const user = await prisma.user.create({
-    data: {
-      email: body.email,
-      name: body.name,
-      passwordHash: await hashPassword(body.password),
-      timezone: body.timezone && isValidTimeZone(body.timezone) ? body.timezone : "UTC",
-      goals: { create: DEFAULT_GOALS },
-    },
-  });
+  const user = await prisma.user
+    .create({
+      data: {
+        email: body.email,
+        name: body.name,
+        passwordHash: await hashPassword(body.password),
+        timezone: body.timezone && isValidTimeZone(body.timezone) ? body.timezone : "UTC",
+        goals: { create: DEFAULT_GOALS },
+      },
+    })
+    .catch((err: unknown) => {
+      // Two sign-ups with the same email at once: the unique index catches the second one.
+      if ((err as { code?: string })?.code === "P2002") throw new ApiError(409, "An account with this email already exists");
+      throw err;
+    });
   // Mobile clients read the token from the body; browsers use the httpOnly cookie.
   const token = await sessionToken(user);
   setSessionCookie(res, token);
@@ -122,6 +129,7 @@ authRouter.delete("/me", requireAuth, async (req, res) => {
   const user = currentUser(req);
   const { password } = z.object({ password: z.string() }).parse(req.body);
   if (!(await checkPassword(password, user.passwordHash))) throw new ApiError(403, "Password is incorrect");
+  await disconnectGoogle(user.id); // revokes the Google token before the cascade deletes the row
   await prisma.user.delete({ where: { id: user.id } });
   clearSession(res);
   res.json({ ok: true });

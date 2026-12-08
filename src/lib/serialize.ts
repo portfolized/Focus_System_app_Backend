@@ -1,13 +1,14 @@
 import type { FocusState, Goal, PomoLog, Subtask, Task, User } from "@prisma/client";
-import type {
-  BreakIdea,
-  Eisenhower,
-  FocusDTO,
-  FocusMode,
-  GoalDTO,
-  PomoLogDTO,
-  TaskDTO,
-  UserDTO,
+import {
+  normalizeGuard,
+  type BreakIdea,
+  type Eisenhower,
+  type FocusDTO,
+  type FocusMode,
+  type GoalDTO,
+  type PomoLogDTO,
+  type TaskDTO,
+  type UserDTO,
 } from "../shared/types.js";
 
 export const taskInclude = { subtasks: { orderBy: [{ sortOrder: "asc" as const }, { createdAt: "asc" as const }] } };
@@ -26,6 +27,7 @@ export function toTaskDTO(t: Task & { subtasks: Subtask[] }): TaskDTO {
     eisenhower: (t.eisenhower as Eisenhower | null) ?? null,
     isPriority: t.isPriority,
     pomodoroCount: t.pomodoroCount,
+    googleEventId: t.googleEventId ?? null,
     subtasks: t.subtasks.map((s) => ({
       id: s.id,
       title: s.title,
@@ -58,6 +60,7 @@ export function toUserDTO(u: User): UserDTO {
       alarmEnabled: u.alarmEnabled,
       reminderMinutes: u.reminderMinutes,
       customBreaks: toBreakIdeas(u.customBreaks),
+      guard: normalizeGuard(u.guardConfig),
     },
   };
 }

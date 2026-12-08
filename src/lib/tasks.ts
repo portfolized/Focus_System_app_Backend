@@ -2,6 +2,13 @@ import { minutesNowInTz, timeToMinutes, todayInTz } from "../shared/logic.js";
 import { badRequest, notFound } from "./http.js";
 import { prisma } from "./db.js";
 
+/** True when a start time on `dueDate` has already passed (today, earlier than now). */
+export function startTimePassed(timeZone: string, dueDate: string | null, startTime: string | null | undefined) {
+  if (!dueDate || !startTime || dueDate !== todayInTz(timeZone)) return false;
+  const mins = timeToMinutes(startTime);
+  return mins !== null && mins <= minutesNowInTz(timeZone);
+}
+
 /** Same rules as the original app: no past dates, no past start time today. */
 export function assertSchedulable(timeZone: string, dueDate: string, startTime: string | null | undefined) {
   const today = todayInTz(timeZone);

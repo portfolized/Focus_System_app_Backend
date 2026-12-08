@@ -30,6 +30,8 @@ export async function verifySession(token: string): Promise<SessionClaims | null
   try {
     const { payload } = await jwtVerify(token, secretKey(), { algorithms: ["HS256"] });
     if (typeof payload.sub !== "string") return null;
+    // Other JWTs we sign (OAuth state / tickets) carry an audience and must never pass as a session.
+    if (payload.aud !== undefined) return null;
     return { sub: payload.sub, tv: typeof payload.tv === "number" ? payload.tv : 0 };
   } catch {
     return null;

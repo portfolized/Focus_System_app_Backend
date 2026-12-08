@@ -176,8 +176,12 @@ export async function applyFocusAction(user: User, f: FocusState, a: FocusAction
       data.attachedTaskId = a.taskId;
       break;
   }
-  return prisma.focusState.update({
-    where: { userId: user.id },
+  // Only apply on top of the state we decided from: if another device advanced the timer in between
+  // (e.g. a phase ended), keep that instead of overwriting it with stale fields.
+  const { count } = await prisma.focusState.updateMany({
+    where: { userId: user.id, version: f.version },
     data: { ...data, version: { increment: 1 } },
   });
+  if (count === 0) console.warn("[focus] action lost a race; returning the current state");
+  return prisma.focusState.findUniqueOrThrow({ where: { userId: user.id } });
 }

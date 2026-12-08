@@ -34,15 +34,20 @@ model User {
   reminderMinutes  Int     @default(1)
   // User-made break rewards: [{ id, title, emoji, length: "short" | "long" }]
   customBreaks     Json    @default("[]")
+  // Focus Guard: app blocking + short-video (reels) controls, shared by every device. See GuardConfig in shared/types.
+  guardConfig      Json    @default("{}")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  goals      Goal[]
-  tasks      Task[]
-  pomoLogs   PomoLog[]
-  streakDays StreakDay[]
-  focusState FocusState?
+  goals         Goal[]
+  tasks         Task[]
+  pomoLogs      PomoLog[]
+  streakDays    StreakDay[]
+  focusState    FocusState?
+  googleAccount GoogleAccount?
+  screenTime    ScreenTimeDay[]
+  reelStats     ReelStatDay[]
 }
 
 model Goal {
@@ -76,6 +81,8 @@ model Task {
   isPriority    Boolean   @default(false) // "Eat the frog"
   pomodoroCount Int       @default(0)
   xpAwarded     Int       @default(0) // XP granted for completing; refunded if un-completed
+  googleEventId String? // Google Calendar event mirrored from this task (null = not synced)
+  googleImported Boolean @default(false) // the event existed before (imported): never edited or deleted by us
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
@@ -138,4 +145,55 @@ model FocusState {
   updatedAt      DateTime  @updatedAt
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Google Calendar connection (OAuth refresh token, encrypted at rest with AUTH_SECRET).
+model GoogleAccount {
+  userId               String    @id
+  email                String    @default("")
+  refreshToken         String
+  accessToken          String?
+  accessTokenExpiresAt DateTime?
+  calendarId           String    @default("primary")
+  syncEnabled          Boolean   @default(true)
+  lastSyncAt           DateTime?
+  connectedAt          DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Daily per-app screen time reported by the phone (Android usage access).
+model ScreenTimeDay {
+  id          String @id @default(cuid())
+  userId      String
+  date        String // YYYY-MM-DD (device local day)
+  packageName String
+  appLabel    String @default("")
+  category    String @default("other") // social | video | messaging | games | browser | productivity | other
+  minutes     Int    @default(0)
+  opens       Int    @default(0)
+  updatedAt   DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date, packageName])
+  @@index([userId, date])
+}
+
+// Reel Score: short videos watched / blocked per platform per day (counted on the phone).
+model ReelStatDay {
+  id       String @id @default(cuid())
+  userId   String
+  date     String // YYYY-MM-DD
+  platform String // instagram | tiktok | youtube | facebook | snapchat
+  watched  Int    @default(0)
+  blocked  Int    @default(0)
+  minutes  Int    @default(0)
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, date, platform])
+  @@index([userId, date])
 }

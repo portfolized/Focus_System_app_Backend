@@ -15,9 +15,11 @@
     "db:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "test:api": "node scripts/api-smoke-test.mjs",
-    "compile": "tsc -p tsconfig.json"
+    "compile": "tsc -p tsconfig.json",
+    "vercel-build": "prisma generate && prisma migrate deploy && tsc --noEmit"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.18.0",
     "@prisma/client": "^6.19.3",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",

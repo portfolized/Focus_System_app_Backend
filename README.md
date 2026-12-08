@@ -41,14 +41,69 @@ scripts/api-smoke-test.mjs
 | `AUTH_SECRET` | — (required) | JWT signing secret, ≥ 32 chars |
 | `PORT` | `4000` | HTTP port (listens on all interfaces so phones on your Wi-Fi can connect) |
 | `CORS_ORIGINS` | `http://localhost:3000` | Browser origins allowed to call the API with cookies |
+| `PUBLIC_API_URL` | Vercel production URL, else `http://localhost:PORT` | Public address of this API (Google OAuth redirect) |
+| `WEBSITE_URL` | `http://localhost:3000` | Where the browser lands after connecting Google Calendar |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | — (optional) | Google Calendar sync. Without them the feature shows as unavailable |
+| `GOOGLE_REDIRECT_URI` | `<PUBLIC_API_URL>/api/integrations/google/callback` | Must match the OAuth client in Google Cloud |
+
+### Google Calendar sync
+
+1. Google Cloud Console → enable the **Google Calendar API**.
+2. OAuth consent screen: scopes `calendar.events`, `openid`, `email`; add the privacy policy URL.
+3. Create an OAuth 2.0 client (**Web application**) with the authorised redirect URI
+   `https://<api host>/api/integrations/google/callback` (and the localhost one for development).
+4. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `WEBSITE_URL` (and `PUBLIC_API_URL` if not on Vercel).
+
+How connecting works: `POST /google/url` returns the Google sign-in URL with a signed `state`; Google
+redirects to `/google/callback`, which exchanges the code and hands the result back to the browser as a
+short-lived signed **ticket** (website: `/settings?google=pending&ticket=…`, app: the `/google/done` page
+linking to `focussystem://google?ticket=…`). The signed-in client then calls `POST /google/complete { ticket }`,
+and the server only accepts a ticket for the user who started the flow — a sign-in link started by someone
+else can never attach a calendar to their account. State and tickets are signed with a key of their own and
+are rejected as session tokens.
+
+Refresh tokens are stored encrypted (AES-256-GCM, key derived from `AUTH_SECRET`). Dated tasks become
+events (timed when they have a start time, all-day otherwise) on create / edit / complete / delete;
+`POST /api/integrations/google/sync` pushes everything upcoming, `.../import` pulls the next days of events
+in as tasks. Events we created carry an extended property so an import never duplicates them; imported
+events are only *linked* (`Task.googleImported`) and are never edited or deleted from here. If the user
+revokes access in their Google account, the next refresh drops the connection and Settings offers a reconnect.
+
+Testing without Google: `scripts/mock-google.mjs` stands in for the OAuth and Calendar endpoints. Start the
+API with `GOOGLE_MOCK_BASE=http://127.0.0.1:4599 GOOGLE_CLIENT_ID=x GOOGLE_CLIENT_SECRET=x` and run
+`GOOGLE_MOCK_PORT=4599 npm run test:api -- http://localhost:4000`; the smoke test then drives connect →
+sync → import → disconnect → revoked-token end to end.
+
+### Focus hub endpoints
+
+- `PATCH /api/settings { guard }` — Focus Guard rules (see `GuardConfig` in `src/shared/types.ts`). With strict
+  mode on and a focus session running, a change that loosens the guard is refused (400).
+- `POST /api/wellbeing/screen-time` / `POST /api/wellbeing/reels` — the Android app reports per-app screen time and
+  Reel Score counters (a day is replaced whole). `GET /api/wellbeing` and `bootstrap.wellbeing` return the last 30 days
+  with the top 15 apps per day plus one "Other apps" row, so bootstrap stays small.
+- `GET/POST/PATCH/DELETE /api/integrations/google…` — see above.
+
+### AI suggestions (Claude)
+
+Optional. Set `ANTHROPIC_API_KEY` (in `.env` locally, in the Vercel project for production) to turn on:
+
+- `GET /api/ai` → `{ enabled, model }`. The website and app hide the AI buttons when `enabled` is false.
+- `POST /api/ai/suggest-tasks { goalId?, hint? }` → `{ suggestions: [{ title, sessions, eisenhower }] }`: next tasks for a
+  goal (or for today), based on its open / finished tasks. Nothing is saved; the client adds the ones the user picks.
+- `POST /api/ai/breakdown { title, notes?, existing? }` → `{ steps }`: splits a task into subtasks.
+
+It uses the small, fast **Claude Haiku 5.5** (`claude-haiku-5-5`) at low effort; override with `ANTHROPIC_MODEL`.
+Each user gets `AI_HOURLY_LIMIT` (default 30) requests per hour per server instance.
 
 ## Production (Vercel)
 
 Vercel project `focus-system-api` with Root Directory `backend`. Every push to `main` deploys automatically
 (zero-config Express: `src/server.ts` default-exports the app; the output is CommonJS so it loads however Vercel
-packages the function). Environment variables (Production): `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET`, `CORS_ORIGINS`.
+packages the function). Environment variables (Production): `DATABASE_URL`, `DIRECT_URL`, `AUTH_SECRET`, `CORS_ORIGINS`,
+`WEBSITE_URL`, for calendar sync `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and for AI suggestions `ANTHROPIC_API_KEY`.
 
-**Database migrations are applied manually** when `prisma/schema.prisma` changes:
+**Database migrations run on deploy**: the `vercel-build` script runs `prisma migrate deploy` (it needs `DIRECT_URL` in
+the Vercel environment). If it fails, the build fails and the previous deployment stays live. To apply by hand:
 
 ```bash
 npx prisma migrate dev --name <change>   # create the migration locally

@@ -2,9 +2,10 @@ import { Router } from "express";
 import { prisma } from "../lib/db.js";
 import { currentUser, requireAuth } from "../lib/auth.js";
 import { awardXp, markStreak } from "../lib/gamify.js";
+import { removeTaskFromGoogle, syncTaskToGoogle } from "../lib/google.js";
 import { notFound, requestTimeZone } from "../lib/http.js";
 import { taskInclude, toTaskDTO } from "../lib/serialize.js";
-import { assertGoalOwned, assertSchedulable, findOwnedTask } from "../lib/tasks.js";
+import { assertGoalOwned, assertSchedulable, findOwnedTask, startTimePassed } from "../lib/tasks.js";
 import {
   subtaskCreateSchema,
   subtaskUpdateSchema,
@@ -66,6 +67,8 @@ tasksRouter.post("/", async (req, res) => {
     await markStreak(tx, user.id, today);
     return created;
   });
+  // Mirror to Google Calendar when connected (never fails the request).
+  task.googleEventId = await syncTaskToGoogle(user, task, tz);
   res.status(201).json({ task: toTaskDTO(task) });
 });
 
@@ -85,6 +88,17 @@ tasksRouter.patch("/:id", async (req, res) => {
   const body = taskUpdateSchema.parse(req.body);
 
   const dueDate = body.dueDate !== undefined ? body.dueDate : existing.dueDate;
+  // Moving a task (e.g. overdue → today) without touching its time: a start time that has already passed
+  // today is dropped instead of refusing the move.
+  if (
+    body.dueDate !== undefined &&
+    body.dueDate !== existing.dueDate &&
+    body.startTime === undefined &&
+    startTimePassed(tz, body.dueDate, existing.startTime)
+  ) {
+    body.startTime = null;
+    if (body.endTime === undefined) body.endTime = null;
+  }
   const startTime = body.startTime !== undefined ? body.startTime : existing.startTime;
   const scheduleChanged =
     (body.dueDate !== undefined && body.dueDate !== existing.dueDate) ||
@@ -109,7 +123,13 @@ tasksRouter.patch("/:id", async (req, res) => {
       data.isPriority = body.isPriority;
     }
 
-    if (body.completed !== undefined && body.completed !== existing.completed) {
+    // Claim the state change inside the transaction so a double tap (or web + phone at once) can't award XP twice.
+    const claimed =
+      body.completed !== undefined && body.completed !== existing.completed
+        ? (await tx.task.updateMany({ where: { id, completed: existing.completed }, data: { completed: body.completed } }))
+            .count === 1
+        : false;
+    if (claimed && body.completed !== undefined) {
       data.completed = body.completed;
       if (body.completed) {
         const wasPriority = body.isPriority ?? existing.isPriority;
@@ -118,24 +138,31 @@ tasksRouter.patch("/:id", async (req, res) => {
         data.isPriority = false;
         data.xpAwarded = amount;
         events.push(await awardXp(tx, user.id, amount, "Task Completed"));
+        await markStreak(tx, user.id, todayInTz(tz));
       } else {
         data.completedAt = null;
         data.xpAwarded = 0;
         if (existing.xpAwarded) events.push(await awardXp(tx, user.id, -existing.xpAwarded, "Task reopened"));
       }
-      await markStreak(tx, user.id, todayInTz(tz));
     }
 
     const task = await tx.task.update({ where: { id }, data, include: taskInclude });
     return { task, events };
   });
+  const calendarRelevant = ["title", "description", "dueDate", "startTime", "endTime", "completed"].some(
+    (k) => body[k as keyof typeof body] !== undefined,
+  );
+  if (calendarRelevant || result.task.googleEventId) {
+    result.task.googleEventId = await syncTaskToGoogle(user, result.task, tz);
+  }
   res.json({ task: toTaskDTO(result.task), events: result.events });
 });
 
 tasksRouter.delete("/:id", async (req, res) => {
   const user = currentUser(req);
   const id = req.params.id;
-  await findOwnedTask(user.id, id);
+  const existing = await findOwnedTask(user.id, id);
+  await removeTaskFromGoogle(user.id, existing);
   await prisma.$transaction([
     prisma.task.delete({ where: { id } }),
     prisma.focusState.updateMany({
@@ -176,7 +203,12 @@ tasksRouter.patch("/:id/subtasks/:subId", async (req, res) => {
     const events: XpEvent[] = [];
     const data: { title?: string; completed?: boolean; xpAwarded?: number } = {};
     if (body.title !== undefined) data.title = body.title;
-    if (body.completed !== undefined && body.completed !== sub.completed) {
+    const claimed =
+      body.completed !== undefined && body.completed !== sub.completed
+        ? (await tx.subtask.updateMany({ where: { id: subId, completed: sub.completed }, data: { completed: body.completed } }))
+            .count === 1
+        : false;
+    if (claimed && body.completed !== undefined) {
       data.completed = body.completed;
       if (body.completed) {
         data.xpAwarded = XP_REWARDS.subtask;

@@ -5,11 +5,14 @@ import helmetImport, { type HelmetOptions } from "helmet";
 import morgan from "morgan";
 import { config, configProblems } from "./config.js";
 import { errorHandler, notFound } from "./lib/http.js";
+import { aiRouter } from "./routes/ai.js";
 import { authRouter } from "./routes/auth.js";
 import { bootstrapRouter, focusRouter, settingsRouter } from "./routes/focus.js";
 import { goalsRouter } from "./routes/goals.js";
 import { importRouter } from "./routes/import.js";
+import { integrationsRouter } from "./routes/integrations.js";
 import { tasksRouter } from "./routes/tasks.js";
+import { wellbeingRouter } from "./routes/wellbeing.js";
 
 // helmet ships CommonJS types. Depending on how the compiler resolves them (Vercel's build differs from
 // our tsconfig), the default import is typed as either the function or the module object, so unwrap it.
@@ -68,6 +71,9 @@ export function configureApp(app: Express) {
   app.use("/api/focus", focusRouter);
   app.use("/api/settings", settingsRouter);
   app.use("/api/import", importRouter);
+  app.use("/api/wellbeing", wellbeingRouter);
+  app.use("/api/integrations", integrationsRouter);
+  app.use("/api/ai", aiRouter);
 
   app.use((_req, _res, next) => next(notFound("No such endpoint")));
   app.use(errorHandler);

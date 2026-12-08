@@ -1,6 +1,13 @@
 import { z } from "zod";
+import { REEL_PLATFORMS } from "../shared/types.js";
 
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD");
+const date = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "must be YYYY-MM-DD")
+  .refine((d) => {
+    const t = new Date(`${d}T00:00:00Z`);
+    return !Number.isNaN(t.getTime()) && t.toISOString().startsWith(d);
+  }, "is not a real date");
 const time = z
   .string()
   .regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be HH:mm")
@@ -71,7 +78,31 @@ export const goalCreateSchema = z.object({
 });
 export const goalUpdateSchema = goalCreateSchema.partial();
 
+const platformRuleSchema = z.object({ blockReels: z.boolean(), friendsOnly: z.boolean() });
+
+/** Focus Guard config (see GuardConfig in shared/types). Stored whole; the server only validates shape. */
+export const guardSchema = z.object({
+  enabled: z.boolean(),
+  blockDuringFocus: z.boolean(),
+  /** Added after 1.1.0: older clients don't send it, so it defaults to false. */
+  blockAllDay: z.boolean().optional().default(false),
+  blockedApps: z
+    .array(z.object({ packageName: z.string().min(1).max(200), label: z.string().max(120).optional().default("") }))
+    .max(200),
+  reels: z.object({
+    instagram: platformRuleSchema,
+    tiktok: platformRuleSchema,
+    youtube: platformRuleSchema,
+    facebook: platformRuleSchema,
+    snapchat: platformRuleSchema,
+  }),
+  reelsOnlyDuringFocus: z.boolean(),
+  dailyReelBudget: z.number().int().min(0).max(5000),
+  strictMode: z.boolean(),
+});
+
 export const settingsSchema = z.object({
+  guard: guardSchema.optional(),
   pomoWork: z.number().int().min(1).max(120).optional(),
   pomoShortBreak: z.number().int().min(1).max(60).optional(),
   pomoLongBreak: z.number().int().min(1).max(60).optional(),
@@ -151,4 +182,55 @@ export const importSchema = z.object({
     })
     .optional(),
   focusAudio: z.object({ youtubeUrl: z.string().optional(), alarmEnabled: z.boolean().optional() }).optional(),
+});
+
+// ---------------------------------------------------------------- wellbeing reports from the phone
+
+const appCategory = z.enum(["social", "video", "messaging", "games", "browser", "productivity", "other"]);
+
+export const screenTimeReportSchema = z.object({
+  days: z
+    .array(
+      z.object({
+        date,
+        apps: z
+          .array(
+            z.object({
+              packageName: z.string().min(1).max(200),
+              label: z.string().max(120).optional().default(""),
+              category: appCategory.optional().default("other"),
+              minutes: z.number().int().min(0).max(1440),
+              opens: z.number().int().min(0).max(100000).optional().default(0),
+            }),
+          )
+          .max(300),
+      }),
+    )
+    .min(1)
+    .max(31)
+    // A date listed twice would make the second "replace the day" wipe the first: keep the last copy.
+    .transform((days) => [...new Map(days.map((d) => [d.date, d])).values()]),
+});
+
+export const reelsReportSchema = z.object({
+  days: z
+    .array(
+      z.object({
+        date,
+        platforms: z
+          .array(
+            z.object({
+              platform: z.enum(REEL_PLATFORMS as [string, ...string[]]),
+              watched: z.number().int().min(0).max(100000),
+              blocked: z.number().int().min(0).max(100000).optional().default(0),
+              minutes: z.number().int().min(0).max(1440).optional().default(0),
+            }),
+          )
+          .max(10),
+      }),
+    )
+    .min(1)
+    .max(31)
+    // A date listed twice would make the second "replace the day" wipe the first: keep the last copy.
+    .transform((days) => [...new Map(days.map((d) => [d.date, d])).values()]),
 });
